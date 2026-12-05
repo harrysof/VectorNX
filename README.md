@@ -93,7 +93,7 @@ stage/vector/
 - **always builds and verifies** `assets.nxpack` / `assets.nxidx` (the pack is
   not optional);
 - copies `vector_nx.nro` and writes `config.txt` (language, resolution,
-  logging, hard-locked 60 fps).
+  logging, hard-locked 60 fps) directly into any install folder you choose.
 
 See `launcher/README.md` for building and the release layout. The launcher
 contains no game data; it operates entirely on your own local APK.

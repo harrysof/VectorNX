@@ -101,13 +101,16 @@ fn run_cli(args: &[String]) -> Result<()> {
                 "VectorNX Setup\n\n\
                  GUI:     vectornx-launcher\n\
                  Check:   vectornx-launcher --check <apk>\n\
-                 Install: vectornx-launcher --install --apk <apk> --out <sd-folder> --nro <nro>\n\
+                 Install: vectornx-launcher --install --apk <apk> --out <folder> --nro <nro>\n\
                  \x20         [--lang auto] [--width 960] [--height 540] [--log 1] [--replace 1]\n"
             );
             Ok(())
         }
         "--version" => {
-            println!("VectorNX Setup 0.1.1 (loader 0.6.1-perf3)");
+            println!(
+                "VectorNX Setup {} (loader 0.6.1-perf3)",
+                env!("CARGO_PKG_VERSION")
+            );
             Ok(())
         }
         "--check" => {

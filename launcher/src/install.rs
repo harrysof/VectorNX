@@ -74,14 +74,20 @@ fn emit(tx: &Sender<InstallEvent>, event: InstallEvent) {
     let _ = tx.send(event);
 }
 
-pub fn resolve_output(selected: &Path) -> PathBuf {
-    let text = selected.to_string_lossy().replace('/', "\\").to_lowercase();
-    if text.ends_with("switch\\vector") || text.ends_with("\\vector") {
-        selected.to_path_buf()
-    } else if text.ends_with("\\switch") {
-        selected.join("vector")
+/// True when both paths point at the same existing file. `std::fs::copy` to
+/// the same file fails on Windows with ERROR_SHARING_VIOLATION (os error 32),
+/// which used to make an install fail when the NRO already lived in the
+/// selected folder.
+fn same_path(a: &Path, b: &Path) -> bool {
+    if let (Ok(a), Ok(b)) = (fs::canonicalize(a), fs::canonicalize(b)) {
+        return a == b;
+    }
+    let a = a.to_string_lossy().replace('/', "\\");
+    let b = b.to_string_lossy().replace('/', "\\");
+    if cfg!(windows) {
+        a.eq_ignore_ascii_case(&b)
     } else {
-        selected.join("switch").join("vector")
+        a == b
     }
 }
 
@@ -221,7 +227,7 @@ fn run_inner(
         bail!("loader NRO looks too small");
     }
 
-    let out = resolve_output(&opts.output);
+    let out = opts.output.clone();
     fs::create_dir_all(&out)?;
     fs::create_dir_all(out.join("assets/bin/Data"))?;
     fs::create_dir_all(out.join("save"))?;
@@ -348,7 +354,25 @@ fn run_inner(
         tx,
         InstallEvent::stage("Installing loader", 0.985, "vector_nx.nro"),
     );
-    fs::copy(&opts.nro, out.join("vector_nx.nro"))?;
+    let nro_dst = out.join("vector_nx.nro");
+    if same_path(&opts.nro, &nro_dst) {
+        emit(
+            tx,
+            InstallEvent::stage(
+                "Installing loader",
+                0.985,
+                "vector_nx.nro is already in the install folder",
+            ),
+        );
+    } else {
+        fs::copy(&opts.nro, &nro_dst).with_context(|| {
+            format!(
+                "copy {} to {}",
+                opts.nro.display(),
+                nro_dst.display()
+            )
+        })?;
+    }
 
     write_config(&out, opts)?;
 
@@ -365,4 +389,23 @@ fn run_inner(
         data_bytes: stats.data_bytes,
         nro_version,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn same_path_detects_identical_existing_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("vector_nx.nro");
+        fs::write(&file, b"nro").unwrap();
+        assert!(same_path(&file, &file));
+        assert!(same_path(
+            &file,
+            &dir.path().join(".").join("vector_nx.nro")
+        ));
+        fs::write(dir.path().join("other.nro"), b"nro").unwrap();
+        assert!(!same_path(&file, &dir.path().join("other.nro")));
+    }
 }

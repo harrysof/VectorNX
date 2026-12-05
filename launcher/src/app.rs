@@ -386,7 +386,10 @@ impl LauncherApp {
     }
 
     fn browse_output(&mut self) {
-        if let Some(path) = rfd::FileDialog::new().pick_folder() {
+        if let Some(path) = rfd::FileDialog::new()
+            .set_title("Choose install folder")
+            .pick_folder()
+        {
             self.settings.output = path.to_string_lossy().to_string();
             self.settings.save();
         }
@@ -413,7 +416,14 @@ impl LauncherApp {
             ui.add_space(6.0);
             ui.vertical(|ui| {
                 ui.label(heading("VectorNX", 25.0));
-                ui.label(RichText::new("Setup  ·  60 FPS  ·  v0.6.1").size(12.0).color(MUTED));
+                ui.label(
+                    RichText::new(format!(
+                        "Setup {}  ·  60 FPS  ·  loader 0.6.1",
+                        env!("CARGO_PKG_VERSION")
+                    ))
+                    .size(12.0)
+                    .color(MUTED),
+                );
             });
         });
     }
@@ -598,9 +608,9 @@ impl LauncherApp {
     }
 
     fn destination_section(&mut self, ui: &mut Ui) {
-        section_title(ui, "Install target");
+        section_title(ui, "Install folder");
         ui.label(
-            RichText::new("SD card root, or the existing switch\\vector folder.")
+            RichText::new("Any folder you want. Files are written directly into it.")
                 .size(12.0)
                 .color(MUTED),
         );
@@ -610,7 +620,7 @@ impl LauncherApp {
             let resp = ui.add_sized(
                 [width, 32.0],
                 egui::TextEdit::singleline(&mut self.settings.output)
-                    .hint_text("E:\\  or  E:\\switch\\vector"),
+                    .hint_text("C:\\VectorNX"),
             );
             if resp.lost_focus() {
                 self.settings.save();
@@ -623,11 +633,13 @@ impl LauncherApp {
             }
         });
         if !self.settings.output.trim().is_empty() {
-            let resolved = install::resolve_output(Path::new(self.settings.output.trim()));
             ui.label(
-                RichText::new(format!("Installs to: {}", resolved.display()))
-                    .size(10.0)
-                    .color(ACCENT),
+                RichText::new(format!(
+                    "Installs directly into: {}",
+                    self.settings.output.trim()
+                ))
+                .size(10.0)
+                .color(ACCENT),
             );
         }
 
@@ -768,7 +780,7 @@ impl LauncherApp {
         } else {
             let enabled = self.can_install();
             let button = egui::Button::new(
-                RichText::new("Install to SD Card")
+                RichText::new("Install")
                     .family(FontFamily::Name("Heading".into()))
                     .size(17.0)
                     .color(if enabled {
@@ -788,7 +800,7 @@ impl LauncherApp {
                 let hint = if self.apk_info.is_none() {
                     "Select a valid 1.5.0 APK."
                 } else if self.settings.output.trim().is_empty() {
-                    "Choose an SD card folder."
+                    "Choose an install folder."
                 } else if self.nro_error.is_some() {
                     "Add vector_nx.nro."
                 } else if self

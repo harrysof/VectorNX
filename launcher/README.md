@@ -1,8 +1,9 @@
 # VectorNX Setup (Windows launcher)
 
-A small, fast Rust/egui launcher that prepares a Switch SD card from your own
-Vector APK. It does **not** launch the game and it does **not** contain or
-download game data.
+A small, fast Rust/egui launcher that prepares a Vector game folder from your
+own Vector APK. It does **not** launch the game and it does **not** contain or
+download game data. You choose any folder; when it is ready, copy the contents
+to `sdmc:/switch/vector/` on the Switch SD card.
 
 ## What it does
 
@@ -49,11 +50,13 @@ binary, so releases can update the loader independently.
 ## Use
 
 1. Select your legally obtained Vector 1.5.0 APK.
-2. Select the SD card root (e.g. `E:\`) or an existing `switch\vector` folder.
+2. Select any install folder you want. The launcher writes the game files
+   directly into that folder (no `switch\vector` subfolder is added).
 3. Choose language, render size, logging, and whether to replace existing game
    data.
 4. Install. The progress panel shows extraction, packing and verification.
-5. Launch `vector_nx.nro` from hbmenu on the console.
+5. Copy the contents of that folder to `sdmc:/switch/vector/` on the SD card,
+   then launch `vector_nx.nro` from hbmenu on the console.
 
 The pack is mandatory and verified by a second read pass. If an existing
 `assets/bin/Data` tree is present and "Replace existing game data" is on, it is
@@ -63,21 +66,23 @@ replaced; save files outside that tree are left alone.
 
 ```powershell
 launcher.exe --check <apk>
-launcher.exe --install --apk <apk> --out <sd-folder> --nro <nro> [--lang en] [--width 960] [--height 540] [--log 1] [--replace 1]
+launcher.exe --install --apk <apk> --out <install-folder> --nro <nro> [--lang en] [--width 960] [--height 540] [--log 1] [--replace 1]
 ```
 
 ## Notes
 
 - 60 fps is hard-locked in the loader; the launcher writes `framerate=60`.
 - `Performance` is 960x540; `Quality` is 1280x720. The compositor upscales.
-- The asset pack is stored on the SD card next to the loose `assets` tree. The
-  loose tree is kept because the loader's boot data check still expects it.
+- The asset pack is stored in the install folder next to the loose `assets`
+  tree. The loose tree is kept because the loader's boot data check still
+  expects it. Copy the install folder's contents to the SD card afterwards.
 - No APK, game libraries, assets, or pack files are committed to this
   repository.
 
 ## Artwork
 
 `assets/vector_bg.jpg` is the Vector key art supplied by the project owner.
-`assets/icon.png` is the project's user-supplied Vector icon. The launcher
-shows the art behind a single dark panel and uses only one accent colour
-(Vector blue) plus amber/red for warnings and errors.
+`assets/icon.png` is the project's user-supplied Vector icon; `assets/icon.ico`
+is generated from it and embedded into the Windows executable by `build.rs`.
+The launcher shows the art behind a single dark panel and uses only one accent
+colour (Vector blue) plus amber/red for warnings and errors.

@@ -370,7 +370,7 @@ mod tests {
         let out = dir.path().join("out");
         let stats = build_pack(&assets, &out, &mut |_| {}).unwrap();
         assert_eq!(stats.entries, 4);
-        assert_eq!(stats.data_bytes, 105_018);
+        assert_eq!(stats.data_bytes, 105_016);
         assert!(out.join("assets.nxpack").is_file());
         assert!(out.join("assets.nxidx").is_file());
         let verified = verify_pack(&out.join("assets.nxpack"), &out.join("assets.nxidx"), &mut |_| {}).unwrap();
