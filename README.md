@@ -61,11 +61,12 @@ python tools/stage_sd.py <patched-vector.apk> --out stage/vector --nro vector_nx
 ```
 
 Add `--pack` to also build `assets.nxpack` / `assets.nxidx` (recommended; see
-below):
+below). Add `--pack-only` to remove the loose asset tree after the pack
+verifies (requires loader 0.6.2+):
 
 ```powershell
 python tools/stage_sd.py <patched-vector.apk> --out stage/vector `
-    --nro vector_nx.nro --pack
+    --nro vector_nx.nro --pack --pack-only
 ```
 
 Output:
@@ -76,8 +77,8 @@ stage/vector/
   libmain.so
   libunity.so
   libil2cpp.so
-  assets/bin/Data/...     (Unity data, loose fallback)
-  assets.nxpack           (optional packed assets)
+  assets/bin/Data/...     (loose fallback; omitted with --pack-only)
+  assets.nxpack           (packed assets)
   assets.nxidx
   save/                   (created empty)
 ```
@@ -132,9 +133,13 @@ python tools/build_asset_pack.py `
 Replace `E:` with the SD card's drive letter. The script verifies the pack it
 wrote; `--verify-only` re-checks an existing pair.
 
-The loader tries the pack first and falls back to the loose tree, so a missing
-or invalid pack cannot break the game. Keep the loose tree for now: the boot
-data check still expects it. With the pack mounted the boot log says:
+The loader tries the pack first and falls back to the loose tree. With loader
+**0.6.2-pack** the loose tree is optional: the launcher's **Pack only** option
+(or `stage_sd.py --pack-only`) verifies the pack and then removes the loose
+assets. The resulting card is just the NRO, the three libraries,
+`assets.nxpack`, `assets.nxidx`, `config.txt`, saves, and `save/`.
+
+With the pack mounted the boot log says:
 
 ```text
 [pack] mounted: 1234 entries, 456 MB payload
@@ -278,7 +283,7 @@ guessed.
   times, `open=... openms=...`, `read=...ms/...KB` and slow file opens.
 - If the screen is black, set `log=1` in `config.txt`, relaunch, and check the
   first line of `sdmc:/switch/vector/debug.log`. It must say
-  `vector_nx 0.6.1-perf3`.
+  `vector_nx 0.6.2-pack`.
 - Audio is routed through OpenSL ES. If it is silent, the `[fmod]` lines in
   `debug.log` show which stage failed.
 

@@ -17,8 +17,11 @@ to `sdmc:/switch/vector/` on the Switch SD card.
    `assets/bin/Data` (joining `.splitN` groups).
 4. **Always** builds and verifies `assets.nxpack` + `assets.nxidx` (the asset
    pack is not optional).
-5. Copies `vector_nx.nro` and writes `config.txt`.
-6. Never deletes `save/`, `UserData.data`, or `prefs.kv`.
+5. **Pack only** (default): removes the loose `assets` tree after the pack
+   verifies, so the install folder is just the NRO, libraries, pack, config,
+   and saves. Requires loader 0.6.2 or newer.
+6. Copies `vector_nx.nro` and writes `config.txt`.
+7. Never deletes `save/`, `UserData.data`, or `prefs.kv`.
 
 ## Build
 
@@ -53,8 +56,9 @@ binary, so releases can update the loader independently.
 2. Select any install folder you want. The launcher writes the game files
    directly into that folder (no `switch\vector` subfolder is added).
 3. Choose language, render size, logging, and whether to replace existing game
-   data.
-4. Install. The progress panel shows extraction, packing and verification.
+   data. Leave **Pack only** checked for the small SD layout (loader 0.6.2+).
+4. Install. The progress panel shows extraction, packing, verification and
+   removal of the loose assets.
 5. Copy the contents of that folder to `sdmc:/switch/vector/` on the SD card,
    then launch `vector_nx.nro` from hbmenu on the console.
 
@@ -66,16 +70,17 @@ replaced; save files outside that tree are left alone.
 
 ```powershell
 launcher.exe --check <apk>
-launcher.exe --install --apk <apk> --out <install-folder> --nro <nro> [--lang en] [--width 960] [--height 540] [--log 1] [--replace 1]
+launcher.exe --install --apk <apk> --out <install-folder> --nro <nro> [--lang en] [--width 960] [--height 540] [--log 1] [--replace 1] [--pack-only 1]
 ```
 
 ## Notes
 
 - 60 fps is hard-locked in the loader; the launcher writes `framerate=60`.
 - `Performance` is 960x540; `Quality` is 1280x720. The compositor upscales.
-- The asset pack is stored in the install folder next to the loose `assets`
-  tree. The loose tree is kept because the loader's boot data check still
-  expects it. Copy the install folder's contents to the SD card afterwards.
+- The asset pack is stored in the install folder next to the NRO. With
+  **Pack only** enabled, the loose `assets` tree is removed after verification,
+  leaving just `assets.nxpack` and `assets.nxidx`. Copy the install folder's
+  contents to the SD card afterwards.
 - No APK, game libraries, assets, or pack files are committed to this
   repository.
 

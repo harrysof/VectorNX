@@ -232,9 +232,25 @@ static void check_syscalls(void) {
 /* ==========================================================================
  * Vector data layout and module load.
  * ========================================================================== */
+static int data_file_present(const char *rel) {
+  char path[768];
+  snprintf(path, sizeof path, "%s/%s", DATA_ROOT, rel);
+#if VEC_ASSET_PACK
+  if (asset_pack_active()) {
+    uint64_t size = 0, ino = 0;
+    int directory = 0;
+    if (asset_pack_stat_path_info(path, &size, &ino, &directory)) return 1;
+  }
+#endif
+  struct stat st;
+  return stat(path, &st) == 0;
+}
+
 static void check_data(void) {
-  const char *files[] = {
+  const char *libs[] = {
     LIB_MAIN, LIB_UNITY, LIB_IL2CPP,
+  };
+  const char *assets[] = {
     "assets/bin/Data/globalgamemanagers",
     "assets/bin/Data/level0",
     "assets/bin/Data/level1",
@@ -245,11 +261,16 @@ static void check_data(void) {
   };
   char path[768];
   struct stat st;
-  for (unsigned i = 0; i < sizeof(files)/sizeof(*files); i++) {
-    snprintf(path, sizeof path, "%s/%s", DATA_ROOT, files[i]);
+  for (unsigned i = 0; i < sizeof(libs)/sizeof(*libs); i++) {
+    snprintf(path, sizeof path, "%s/%s", DATA_ROOT, libs[i]);
     if (stat(path, &st) < 0)
       fatal_error("Missing data file:\n%s\nCheck your SD card layout (see README.md).\n"
-                  "Run tools/stage_sd.py to assemble it from your own APK.", files[i]);
+                  "Run tools/stage_sd.py to assemble it from your own APK.", libs[i]);
+  }
+  for (unsigned i = 0; i < sizeof(assets)/sizeof(*assets); i++) {
+    if (!data_file_present(assets[i]))
+      fatal_error("Missing game data:\n%s\nProvide either the loose assets tree or "
+                  "a valid assets.nxpack + assets.nxidx pair (see README.md).", assets[i]);
   }
 }
 

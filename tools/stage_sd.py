@@ -17,9 +17,11 @@ Usage:
     python tools/stage_sd.py Vector-Full-v1.5.0.apk --out E:\\switch\\vector
     python tools/stage_sd.py Vector-Full-v1.5.0.apk --out stage/vector --nro vector_nx.nro
     python tools/stage_sd.py Vector-Full-v1.5.0.apk --out E:\\switch\\vector --pack
+    python tools/stage_sd.py Vector-Full-v1.5.0.apk --out E:\\switch\\vector --pack --pack-only
 
---pack also builds assets.nxpack/assets.nxidx (see build_asset_pack.py). The
-loose assets tree is kept as a fallback.
+--pack also builds assets.nxpack/assets.nxidx (see build_asset_pack.py).
+--pack-only removes the loose assets tree after the pack verifies; the loader
+must be 0.6.2 or newer.
 """
 import argparse
 import hashlib
@@ -60,7 +62,13 @@ def main():
                     help="optional built vector_nx.nro to copy into the output")
     ap.add_argument("--pack", action="store_true",
                     help="also build assets.nxpack/assets.nxidx for the loader")
+    ap.add_argument("--pack-only", action="store_true",
+                    help="after --pack verifies, delete the loose assets tree "
+                         "(requires loader 0.6.2+)")
     args = ap.parse_args()
+
+    if args.pack_only and not args.pack:
+        sys.exit("--pack-only requires --pack")
 
     if not os.path.isfile(args.apk):
         sys.exit(f"APK not found: {args.apk}")
@@ -143,8 +151,11 @@ def main():
     if args.pack:
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         from build_asset_pack import build_pack
-        print("\nBuilding packed assets (loose tree is kept as fallback)...")
+        print("\nBuilding packed assets...")
         build_pack(os.path.join(out, "assets"), out, verify=True)
+        if args.pack_only:
+            print("Removing loose assets (pack verified)...")
+            shutil.rmtree(os.path.join(out, "assets"))
 
     print(f"\nOK: SD layout ready at {out}")
     print("Copy that folder to sdmc:/switch/vector/ on the console, then launch")

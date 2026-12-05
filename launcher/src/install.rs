@@ -34,6 +34,7 @@ pub struct InstallOptions {
     pub height: u32,
     pub log: bool,
     pub replace_assets: bool,
+    pub pack_only: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -89,6 +90,15 @@ fn same_path(a: &Path, b: &Path) -> bool {
     } else {
         a == b
     }
+}
+
+pub fn version_at_least(version: &str, want: (u32, u32, u32)) -> bool {
+    let nums: Vec<u32> = version
+        .split(|c: char| !c.is_ascii_digit())
+        .filter(|part| !part.is_empty())
+        .filter_map(|part| part.parse().ok())
+        .collect();
+    nums.len() >= 3 && (nums[0], nums[1], nums[2]) >= want
 }
 
 fn ensure_relative(rel: &str) -> Result<()> {
@@ -350,6 +360,19 @@ fn run_inner(
         );
     })?;
 
+    if opts.pack_only {
+        emit(
+            tx,
+            InstallEvent::stage(
+                "Removing loose assets",
+                0.98,
+                "assets.nxpack + assets.nxidx kept",
+            ),
+        );
+        fs::remove_dir_all(&assets_root)
+            .with_context(|| format!("remove {}", assets_root.display()))?;
+    }
+
     emit(
         tx,
         InstallEvent::stage("Installing loader", 0.985, "vector_nx.nro"),
@@ -407,5 +430,13 @@ mod tests {
         ));
         fs::write(dir.path().join("other.nro"), b"nro").unwrap();
         assert!(!same_path(&file, &dir.path().join("other.nro")));
+    }
+
+    #[test]
+    fn pack_only_version_gate() {
+        assert!(version_at_least("0.6.2-pack", (0, 6, 2)));
+        assert!(version_at_least("0.7.0", (0, 6, 2)));
+        assert!(!version_at_least("0.6.1-perf3", (0, 6, 2)));
+        assert!(!version_at_least("unknown", (0, 6, 2)));
     }
 }

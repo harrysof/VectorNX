@@ -12,6 +12,7 @@ pub struct Settings {
     pub quality: bool,
     pub log: bool,
     pub replace_assets: bool,
+    pub pack_only: bool,
 }
 
 impl Default for Settings {
@@ -24,6 +25,7 @@ impl Default for Settings {
             quality: false,
             log: true,
             replace_assets: true,
+            pack_only: true,
         }
     }
 }
@@ -55,5 +57,25 @@ impl Settings {
         if let Ok(text) = serde_json::to_string_pretty(self) {
             let _ = std::fs::write(p, text);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_pack_only_defaults_to_true() {
+        let json = r#"{
+            "apk": "",
+            "output": "",
+            "nro": "",
+            "language": "auto",
+            "quality": false,
+            "log": true,
+            "replace_assets": true
+        }"#;
+        let settings: Settings = serde_json::from_str(json).unwrap();
+        assert!(settings.pack_only);
     }
 }

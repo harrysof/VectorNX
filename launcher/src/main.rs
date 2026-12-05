@@ -14,7 +14,7 @@ use anyhow::{bail, Context, Result};
 use eframe::egui;
 
 use app::LauncherApp;
-use install::{InstallEvent, InstallOptions};
+use install::{version_at_least, InstallEvent, InstallOptions};
 
 fn main() {
     dpi_aware();
@@ -102,13 +102,13 @@ fn run_cli(args: &[String]) -> Result<()> {
                  GUI:     vectornx-launcher\n\
                  Check:   vectornx-launcher --check <apk>\n\
                  Install: vectornx-launcher --install --apk <apk> --out <folder> --nro <nro>\n\
-                 \x20         [--lang auto] [--width 960] [--height 540] [--log 1] [--replace 1]\n"
+                 \x20         [--lang auto] [--width 960] [--height 540] [--log 1] [--replace 1] [--pack-only 1]\n"
             );
             Ok(())
         }
         "--version" => {
             println!(
-                "VectorNX Setup {} (loader 0.6.1-perf3)",
+                "VectorNX Setup {} (loader 0.6.2-pack)",
                 env!("CARGO_PKG_VERSION")
             );
             Ok(())
@@ -161,7 +161,21 @@ fn run_install_cli(args: &[String]) -> Result<()> {
             .unwrap_or(540),
         log: arg_value(args, "--log").map(|s| s != "0").unwrap_or(true),
         replace_assets: arg_value(args, "--replace").map(|s| s != "0").unwrap_or(true),
+        pack_only: arg_value(args, "--pack-only").map(|s| s != "0").unwrap_or(true),
     };
+
+    if opts.pack_only {
+        let (_, version) = apk::inspect_nro(&opts.nro)?;
+        let supported = version
+            .as_deref()
+            .is_some_and(|v| version_at_least(v, (0, 6, 2)));
+        if !supported {
+            bail!(
+                "pack-only requires loader 0.6.2 or newer; \
+                 pass --pack-only 0 to keep the loose assets"
+            );
+        }
+    }
 
     let (tx, rx) = mpsc::channel();
     let cancel = Arc::new(AtomicBool::new(false));

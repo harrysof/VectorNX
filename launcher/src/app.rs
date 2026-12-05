@@ -286,6 +286,9 @@ impl LauncherApp {
         if info.patch.needs_warning() && !self.accept_warning {
             return;
         }
+        if self.settings.pack_only && !self.nro_supports_pack_only() {
+            return;
+        }
         let output = PathBuf::from(self.settings.output.trim());
         let nro = PathBuf::from(self.settings.nro.trim());
         let width = if self.settings.quality { 1280 } else { 960 };
@@ -299,6 +302,7 @@ impl LauncherApp {
             height,
             log: self.settings.log,
             replace_assets: self.settings.replace_assets,
+            pack_only: self.settings.pack_only,
         };
         self.settings.save();
         self.summary = None;
@@ -364,6 +368,13 @@ impl LauncherApp {
         }
     }
 
+    fn nro_supports_pack_only(&self) -> bool {
+        self.nro_info
+            .as_ref()
+            .and_then(|(_, version)| version.as_deref())
+            .is_some_and(|version| install::version_at_least(version, (0, 6, 2)))
+    }
+
     fn can_install(&self) -> bool {
         let Some(info) = &self.apk_info else {
             return false;
@@ -372,6 +383,7 @@ impl LauncherApp {
             && (!info.patch.needs_warning() || self.accept_warning)
             && !self.settings.output.trim().is_empty()
             && self.nro_error.is_none()
+            && (!self.settings.pack_only || self.nro_supports_pack_only())
             && !self.installing
     }
 
@@ -418,7 +430,7 @@ impl LauncherApp {
                 ui.label(heading("VectorNX", 25.0));
                 ui.label(
                     RichText::new(format!(
-                        "Setup {}  ·  60 FPS  ·  loader 0.6.1",
+                        "Setup {}  ·  60 FPS  ·  loader 0.6.2-pack",
                         env!("CARGO_PKG_VERSION")
                     ))
                     .size(12.0)
@@ -674,6 +686,31 @@ impl LauncherApp {
         {
             self.settings.save();
         }
+
+        if ui
+            .checkbox(
+                &mut self.settings.pack_only,
+                RichText::new("Pack only (no loose asset tree)").size(11.0),
+            )
+            .changed()
+        {
+            self.settings.save();
+        }
+        if self.settings.pack_only && !self.nro_supports_pack_only() {
+            ui.label(
+                RichText::new("Pack only requires loader 0.6.2 or newer.")
+                    .size(10.0)
+                    .color(AMBER),
+            );
+        } else {
+            ui.label(
+                RichText::new(
+                    "Keeps assets.nxpack/assets.nxidx and removes the thousands of loose asset files.",
+                )
+                .size(10.0)
+                .color(MUTED),
+            );
+        }
     }
 
     fn options_section(&mut self, ui: &mut Ui) {
@@ -803,6 +840,8 @@ impl LauncherApp {
                     "Choose an install folder."
                 } else if self.nro_error.is_some() {
                     "Add vector_nx.nro."
+                } else if self.settings.pack_only && !self.nro_supports_pack_only() {
+                    "Pack only requires loader 0.6.2+."
                 } else if self
                     .apk_info
                     .as_ref()
