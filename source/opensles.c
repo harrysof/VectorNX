@@ -17,9 +17,12 @@
 #include <stddef.h>
 #include <math.h>
 #include <SDL2/SDL.h>
+#include <switch.h>
 
 #include "opensles.h"
 #include "util.h"
+#include "diag.h"
+#include "perf.h"
 
 // --- OpenSL ES constants ----------------------------------------------------
 
@@ -251,6 +254,14 @@ typedef struct {
 
 static SDL_AudioDeviceID g_dev = 0;
 static int g_dev_rate = 44100;
+static volatile uint32_t g_audio_cb_count;
+static volatile uint32_t g_fmod_cb_count;
+static volatile uint64_t g_audio_cb_ticks;
+static volatile uint64_t g_fmod_cb_ticks;
+uint32_t opensles_callback_count(void) { return g_audio_cb_count; }
+uint32_t opensles_fmod_cb_count(void) { return g_fmod_cb_count; }
+uint64_t opensles_audio_cb_ticks(void) { return g_audio_cb_ticks; }
+uint64_t opensles_fmod_cb_ticks(void) { return g_fmod_cb_ticks; }
 static Player *g_players[MAX_PLAYERS];
 static int g_player_count = 0;
 static SDL_mutex *g_reg_lock = NULL;
@@ -340,7 +351,11 @@ static void mix_player(Player *p, int32_t *acc, int frames) {
       if (p->cb) {
         static int once = 0;
         if (!once) { once = 1; debugPrintf("[fmod] OpenSL buffer-queue callback firing -> FMOD mixer is producing PCM\n"); }
+        g_fmod_cb_count++;
+        const int prof = perf_on();
+        const uint64_t cb_t0 = prof ? armGetSystemTick() : 0;
         p->cb(&p->bq_vt, p->cb_ctx);
+        if (prof) g_fmod_cb_ticks += armGetSystemTick() - cb_t0;
       }
     }
 
@@ -392,6 +407,9 @@ static void mix_movie(int32_t *acc, int frames) {
 
 static void SDLCALL audio_callback(void *ud, Uint8 *stream, int len) {
   (void)ud;
+  const int prof = perf_on();
+  const uint64_t cb_t0 = prof ? armGetSystemTick() : 0;
+  g_audio_cb_count++;
 
   // The engine's completion callback (fired from here via mix_player) reads its
   // stack-guard from tpidr_el0+0x28; SDL's audio thread never set that up. Give
@@ -399,11 +417,20 @@ static void SDLCALL audio_callback(void *ud, Uint8 *stream, int len) {
   // and persists for its lifetime).
   static uint8_t audio_tls[BIONIC_TLS_SIZE] __attribute__((aligned(16)));
   static int tls_ready = 0;
-  if (!tls_ready) { install_bionic_tls(audio_tls); tls_ready = 1; }
+  if (!tls_ready) {
+    install_bionic_tls(audio_tls);
+    diag_thread_register(NULL, 0);
+    diag_set_name(NULL, "SDL audio");
+    tls_ready = 1;
+  }
 
   const int frames = len / 4; // S16 stereo
   static int32_t acc[8192 * 2];
-  if (frames > 8192) { memset(stream, 0, len); return; }
+  if (frames > 8192) {
+    memset(stream, 0, len);
+    if (prof) g_audio_cb_ticks += armGetSystemTick() - cb_t0;
+    return;
+  }
   memset(acc, 0, frames * 2 * sizeof(int32_t));
 
   SDL_LockMutex(g_reg_lock);
@@ -428,6 +455,7 @@ static void SDLCALL audio_callback(void *ud, Uint8 *stream, int len) {
     static int once = 0;
     if (!once) { once = 1; debugPrintf("[fmod] OpenSL: first non-silent audio to device (peak=%d) -- SOUND IS ON\n", peak); }
   }
+  if (prof) g_audio_cb_ticks += armGetSystemTick() - cb_t0;
 }
 
 static void ensure_device(int rate) {
@@ -455,6 +483,9 @@ static void ensure_device(int rate) {
     return;
   }
   g_dev_rate = have.freq;
+  debugPrintf("[fmod] SDL audio device: %d Hz, %d-frame buffer (callback %.2f Hz)\n",
+              have.freq, have.samples,
+              have.samples > 0 ? (double)have.freq / (double)have.samples : 0.0);
   SDL_PauseAudioDevice(g_dev, 0);
 }
 

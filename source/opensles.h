@@ -20,6 +20,10 @@ uint32_t slCreateEngine(void **pEngine, uint32_t numOptions, const void *pEngine
                         const void *pInterfaceRequired);
 
 void opensles_shutdown(void);
+uint32_t opensles_callback_count(void);      /* SDL audio callbacks since boot */
+uint32_t opensles_fmod_cb_count(void);       /* FMOD buffer-queue completions  */
+uint64_t opensles_audio_cb_ticks(void);      /* total time in SDL callback     */
+uint64_t opensles_fmod_cb_ticks(void);       /* total time in FMOD completion  */
 
 
 int opensles_movie_begin(int requested_rate);

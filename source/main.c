@@ -48,6 +48,7 @@
 #include "nx_fonts.h"
 #include "asset_pack.h"
 #include "diag.h"
+#include "perf.h"
 
 #define DATA_ROOT  GAME_HOME
 #define LIB_MAIN   "libmain.so"
@@ -300,8 +301,10 @@ static fn_inject   Unity_nativeInjectEvent;   /* resolved for the input phase */
 static AppletHookCookie g_applet_cookie;
 static void nx_applet_hook(AppletHookType hook, void *param) {
   (void)param;
-  if (hook == AppletHookType_OnFocusState || hook == AppletHookType_OnExitRequest)
+  if (hook == AppletHookType_OnFocusState || hook == AppletHookType_OnExitRequest) {
+    perf_request_flush();   /* worker writes the RAM ring; never the game thread */
     nx_sd_flush();
+  }
 }
 
 /* The engine's native UnityChoreographer thread never starts on this port (its
@@ -626,6 +629,7 @@ int main(int argc, char *argv[]) {
   diag_thread_register(NULL, 0);
   diag_set_name(NULL, "NX_UIMain");
   diag_watchdog_start();
+  perf_init();
   debugPrintf("[boot] GC off; entering render loop\n");
 
   /* The engine's native UnityChoreographer thread never starts on this port
@@ -635,26 +639,38 @@ int main(int argc, char *argv[]) {
 
   int frame = 0;
   while (appletMainLoop() && !jni_quit_requested) {
+    /* Harness begin: this is the frame-to-frame interval clock. It only stores
+     * two tick values when perf=1; when perf=0 it is one branch. */
+    perf_frame_begin(frame);
     diag_frame(frame);
     g_frame_count++;
     android_native_update_mode();
     android_native_feed_hid(Unity_nativeInjectEvent, fake_env, fake_unityplayer_thiz);
+    perf_hotkey(android_native_buttons());
 
-    /* Time the engine's frame. A >20ms hitch prints what happened during it. */
-    struct timespec _t0, _t1; clock_gettime(CLOCK_MONOTONIC, &_t0);
-    unsigned _o0 = nx_stat_open, _c0 = nx_stat_commit, _m0 = nx_stat_mmap, _g0 = nx_stat_gcstop;
-    const uint64_t _rt0 = nx_stat_read_ticks, _rb0 = nx_stat_read_bytes;
-    const uint64_t _ot0 = nx_stat_open_ticks;
+    /* Legacy debug-only timing. It measures nativeRender() wall time, which is
+     * NOT the frame interval; the perf harness records both separately. Keep
+     * it fully gated so log=0 costs no clock reads on the hot path. */
+    extern int g_debug_log;
+    uint64_t _dbg_t0 = 0;
+    unsigned _o0 = 0, _c0 = 0, _m0 = 0, _g0 = 0;
+    uint64_t _rt0 = 0, _rb0 = 0, _ot0 = 0;
+    if (g_debug_log) {
+      _dbg_t0 = armGetSystemTick();
+      _o0 = nx_stat_open; _c0 = nx_stat_commit; _m0 = nx_stat_mmap; _g0 = nx_stat_gcstop;
+      _rt0 = nx_stat_read_ticks; _rb0 = nx_stat_read_bytes; _ot0 = nx_stat_open_ticks;
+    }
 
     nx_choreo_tick();
 
-    if (!Unity_nativeRender(fake_env, fake_unityplayer_thiz)) break;
+    perf_render_begin();
+    uint8_t _rendered = Unity_nativeRender(fake_env, fake_unityplayer_thiz);
+    perf_frame_end(frame);
+    if (!_rendered) break;
 
-    clock_gettime(CLOCK_MONOTONIC, &_t1);
-    {
-      long _ms = (long)((_t1.tv_sec - _t0.tv_sec) * 1000 + (_t1.tv_nsec - _t0.tv_nsec) / 1000000);
-      const uint64_t _ns = (uint64_t)(_t1.tv_sec - _t0.tv_sec) * 1000000000ull +
-                           (uint64_t)(_t1.tv_nsec - _t0.tv_nsec);
+    if (g_debug_log) {
+      const uint64_t _ns = armTicksToNs(armGetSystemTick() - _dbg_t0);
+      const long _ms = (long)(_ns / 1000000ull);
       static uint64_t perf_sum_ns;
       static int perf_n, perf_over16;
       static long perf_max;
@@ -707,6 +723,7 @@ int main(int argc, char *argv[]) {
   Unity_nativeApplicationUnload(fake_env, fake_unityplayer_thiz);
   Unity_nativeDone(fake_env, fake_unityplayer_thiz);
 
+  perf_shutdown();   /* final RAM-ring flush on the worker, then join */
   opensles_shutdown();
   SDL_Quit();
   socketExit();

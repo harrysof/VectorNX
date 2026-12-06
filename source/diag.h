@@ -54,6 +54,21 @@ void diag_futex_spin(const void *obj);
  * `frame` is the current frame index (recorded for the dump header). */
 void diag_frame(int frame);
 
+/* Snapshot each registered thread's kernel CPU-tick counter. This is used by
+ * the perf harness from a background worker, never from the render thread.
+ * Returns the number of entries written (<= max). A zero tick means the kernel
+ * does not expose InfoType_ThreadTickCount for that handle. */
+typedef struct {
+  uint64_t tid;
+  uint64_t ticks;       /* CPU ticks on all cores, 19.2 MHz on Switch */
+  int      wait_kind;   /* DIAG_W_* */
+  int      priority;    /* Horizon priority; lower number = higher priority */
+  uint64_t affinity;    /* core mask, 0 if unavailable */
+  char     name[32];
+} DiagThreadTick;
+
+int diag_sample_thread_ticks(DiagThreadTick *out, int max);
+
 /* Spawn the watchdog. Idempotent. Call once after boot, before the loop. */
 void diag_watchdog_start(void);
 

@@ -615,20 +615,34 @@ uint64_t nx_stat_open_ticks = 0;   /* total time inside open/openat, in system t
  * instead of guessing. Reads/writes are cheap by comparison; only open() time
  * is recorded. */
 #define NX_SLOW_OPEN_N 8
-static struct { char path[160]; int ms; } g_slow_open[NX_SLOW_OPEN_N];
-static volatile unsigned g_slow_open_i;
+static struct { char path[160]; int ms; uint64_t seq; } g_slow_open[NX_SLOW_OPEN_N];
+static volatile uint64_t g_slow_open_seq;      /* total slow opens recorded     */
+static uint64_t          g_slow_open_dumped;   /* highest seq already printed  */
 static void nx_slow_open_note(const char *path, int ms) {
   if (ms < 5 || !path) return;
-  const unsigned i = __atomic_fetch_add(&g_slow_open_i, 1u, __ATOMIC_RELAXED) % NX_SLOW_OPEN_N;
+  const uint64_t seq = __atomic_add_fetch(&g_slow_open_seq, 1ull, __ATOMIC_RELAXED);
+  const unsigned i = (unsigned)((seq - 1) % NX_SLOW_OPEN_N);
   strncpy(g_slow_open[i].path, path, sizeof g_slow_open[i].path - 1);
   g_slow_open[i].path[sizeof g_slow_open[i].path - 1] = 0;
   g_slow_open[i].ms = ms;
+  g_slow_open[i].seq = seq;
 }
+/* Print only entries added since the previous dump. The old version walked the
+ * whole ring every time, so the same eight boot-time opens were re-printed on
+ * every >50 ms frame and looked like a burst of real I/O. */
 void nx_slow_open_dump(void) {
-  for (unsigned i = 0; i < NX_SLOW_OPEN_N; i++) {
-    if (g_slow_open[i].ms)
-      debugPrintf("[perf]   slow open %dms: %s\n", g_slow_open[i].ms, g_slow_open[i].path);
+  const uint64_t last = __atomic_load_n(&g_slow_open_seq, __ATOMIC_RELAXED);
+  if (last <= g_slow_open_dumped) return;
+  uint64_t first = g_slow_open_dumped + 1;
+  if (last - first >= NX_SLOW_OPEN_N)
+    first = last - NX_SLOW_OPEN_N + 1;
+  for (uint64_t seq = first; seq <= last; seq++) {
+    const unsigned i = (unsigned)((seq - 1) % NX_SLOW_OPEN_N);
+    if (g_slow_open[i].seq != seq || !g_slow_open[i].ms) continue;
+    debugPrintf("[perf]   slow open %dms: %s\n", g_slow_open[i].ms, g_slow_open[i].path);
+    g_slow_open[i].ms = 0;
   }
+  g_slow_open_dumped = last;
 }
 
 #define WFD_MAX 4096

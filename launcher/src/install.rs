@@ -132,7 +132,12 @@ fn write_config(out: &Path, opts: &InstallOptions) -> Result<()> {
          framerate=60\n\
          \n\
          # log: 1 writes debug.log; 0 is the play setting.\n\
-         log={log}\n",
+         log={log}\n\
+         \n\
+         # perf: 1 arms the frame-time harness; 0 is off.\n\
+         perf=0\n\
+         # perf_gpu: 1 adds GL timer-query GPU timing while perf=1.\n\
+         perf_gpu=1\n",
         language = language,
         w = opts.width,
         h = opts.height,

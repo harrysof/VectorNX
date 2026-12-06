@@ -7,6 +7,8 @@
  *   render_height=<pixels>
  *   framerate=60             hard-locked 60; 30 is ignored
  *   log=0|1                  debug.log on/off
+ *   perf=0|1                 RAM frame-time harness on/off
+ *   perf_gpu=0|1             GL timer-query GPU timing when perf=1
  *
  * The defaults are 960x540: 16:9, 75% of the panel, and enough headroom for a
  * stable frame rate. 1280x720 is available by setting both keys.
@@ -24,6 +26,8 @@ Config config = {
   .render_height = VEC_FORCE_SCREEN_H,
   .framerate = 60,
   .log = 0,
+  .perf = 0,
+  .perf_gpu = 1,
 };
 
 static int clamp_int(int v, int lo, int hi) {
@@ -73,9 +77,19 @@ int read_config(const char *file) {
       seen |= 16;
       continue;
     }
+    if (sscanf(line, "perf=%d", &ival) == 1) {
+      config.perf = (ival != 0) ? 1 : 0;
+      seen |= 32;
+      continue;
+    }
+    if (sscanf(line, "perf_gpu=%d", &ival) == 1) {
+      config.perf_gpu = (ival != 0) ? 1 : 0;
+      seen |= 64;
+      continue;
+    }
   }
   fclose(f);
-  return (seen == 31) ? 0 : 1;
+  return (seen == 127) ? 0 : 1;
 }
 
 int write_config(const char *file) {
@@ -99,10 +113,19 @@ int write_config(const char *file) {
     "\n"
     "# log: 1 writes debug.log to the SD card (useful for diagnosing a boot or\n"
     "# a crash, but the per-frame lines cost I/O); 0 is the play setting.\n"
-    "log=%d\n",
+    "log=%d\n"
+    "\n"
+    "# perf: 1 arms the low-overhead frame-time harness. It records in RAM and\n"
+    "# writes sdmc:/switch/vector/perf.csv + perf_summary.txt from a background\n"
+    "# worker, never from the game thread. 0 leaves it completely off.\n"
+    "perf=%d\n"
+    "\n"
+    "# perf_gpu: 1 adds GL_EXT_disjoint_timer_query GPU timing while perf=1.\n"
+    "# Set to 0 for an A/B run if the timer queries perturb frame time.\n"
+    "perf_gpu=%d\n",
     config.language[0] ? config.language : "auto",
     config.render_width, config.render_height,
-    config.log);
+    config.log, config.perf, config.perf_gpu);
   fclose(f);
   return 0;
 }

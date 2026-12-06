@@ -172,6 +172,43 @@ void diag_frame(int frame) {
   g_last_progress = now_tick();
 }
 
+/* Kernel CPU-time snapshot for the perf harness. InfoType_ThreadTickCount is
+ * [13.0.0+]; on older kernels fall back to the deprecated id. The thread
+ * handles stored at registration are the same raw handles the watchdog already
+ * pauses, so they are valid from the worker thread. */
+int diag_sample_thread_ticks(DiagThreadTick *out, int max) {
+  if (!out || max <= 0) return 0;
+  int n = 0;
+  mutexLock(&g_reg_lock);
+  for (int i = 0; i < DIAG_MAX_THREADS && n < max; i++) {
+    DiagThread *t = &g_threads[i];
+    if (!t->in_use) continue;
+    uint64_t ticks = 0;
+    /* 25 = InfoType_ThreadTickCount [13.0.0+]; 0xF0000002 is the deprecated
+     * form. Numeric ids keep this compiling against older devkitPro headers. */
+    Result rc = svcGetInfo(&ticks, 25u, t->handle, UINT64_MAX);
+    if (R_FAILED(rc))
+      rc = svcGetInfo(&ticks, 0xF0000002u, t->handle, UINT64_MAX);
+    if (R_FAILED(rc)) ticks = 0;
+    s32 prio = -1;
+    u64 affinity = 0;
+    s32 preferred = -1;
+    svcGetThreadPriority(&prio, t->handle);
+    svcGetThreadCoreMask(&preferred, &affinity, t->handle);
+    (void)preferred;
+    out[n].tid = t->tid;
+    out[n].ticks = ticks;
+    out[n].wait_kind = t->wait_kind;
+    out[n].priority = prio;
+    out[n].affinity = affinity;
+    strncpy(out[n].name, t->name, sizeof out[n].name - 1);
+    out[n].name[sizeof out[n].name - 1] = 0;
+    n++;
+  }
+  mutexUnlock(&g_reg_lock);
+  return n;
+}
+
 /* ------------------------------------------------------------------ watchdog */
 static uint64_t prev_waits[DIAG_MAX_THREADS];
 static uint64_t prev_wakes[DIAG_MAX_THREADS];

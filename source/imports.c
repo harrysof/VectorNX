@@ -47,6 +47,7 @@ extern int z_strncasecmp(const char *, const char *, unsigned long);  /* NULL-sa
 #include "nx_fonts.h"   /* access() must follow the same font redirect as open() */
 #include "asset_pack.h" /* packed assets: pread/access/fsync/dup2 */
 #include "opensles.h"
+#include "perf.h"
 #include "imports.h"
 #include "android_native.h"
 #include "unity_imports.h"
@@ -626,7 +627,12 @@ static EGLBoolean egl_SwapBuffers_log(EGLDisplay d, EGLSurface s) {
   static unsigned frame = 0;
   if (frame < 5) { frame++; nx_window_reassert(); }
   nxp_draw();   /* on-screen cursor overlay; saves/restores all GL state */
-  return eglSwapBuffers(d, s);
+  /* End the frame's GPU timer query and start the swap clock on the thread
+   * that actually owns the EGL context. */
+  perf_swap_begin();
+  EGLBoolean r = eglSwapBuffers(d, s);
+  perf_swap_end();
+  return r;
 }
 
 // --- Unity 6 (Laytonbmr) new NDK/libc imports the vln table lacked -----------

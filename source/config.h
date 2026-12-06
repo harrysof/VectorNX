@@ -110,6 +110,8 @@ typedef struct {
   int  render_height;
   int  framerate;       /* always 60; kept for config.txt compatibility       */
   int  log;             /* 1 = write debug.log (slow); 0 = play build       */
+  int  perf;            /* 1 = arm the RAM frame-time harness (perf.csv)    */
+  int  perf_gpu;        /* 1 = add GL timer queries to the harness          */
 } Config;
 
 extern Config config;

@@ -97,6 +97,14 @@ log=0
 | `render_width` / `render_height` | Render size. `960x540` is fastest; use `1280` / `720` for best quality |
 | `framerate` | Locked to 60. Other values are ignored |
 | `log` | `1` writes `debug.log` for troubleshooting, `0` for normal play |
+| `perf` | `1` arms the low-overhead frame-time harness (`perf.csv`, `perf_summary.txt`); `0` is off |
+| `perf_gpu` | `1` adds GL timer-query GPU timing while `perf=1`; set `0` for an A/B run |
+
+The perf harness records in RAM and flushes from a background worker, so it does
+not put SD writes on the render thread. See
+[docs/PERFORMANCE.md](docs/PERFORMANCE.md) for the frame path, the repeatable
+3x3000-frame test, and how to read the CSV. `python tools/perf_report.py
+perf.csv` prints the summary and run-to-run variance.
 
 ---
 

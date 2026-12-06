@@ -412,6 +412,11 @@ static void emit(inject_fn inject, void *env, void *thiz, int action){
 
 int nx_live_touch_count(void) { return g_live_n; }
 
+/* Last polled pad state, for loader-only hotkeys (perf capture marker). The
+ * game still receives the same events through the normal injection path. */
+static uint64_t g_last_held;
+uint64_t android_native_buttons(void) { return g_last_held; }
+
 void android_native_feed_hid(inject_fn inject, void *env, void *thiz){
   /* nx_pointer reads pad/touch/mouse/gyro and reports events in render space
    * with a TOP-LEFT origin -- exactly the space Android MotionEvents use. Do
@@ -423,6 +428,7 @@ void android_native_feed_hid(inject_fn inject, void *env, void *thiz){
   padUpdate(&g_pad);
   const u64 pressed = padGetButtonsDown(&g_pad);
   const u64 held_pad = padGetButtons(&g_pad);
+  g_last_held = held_pad;
   if (!g_swipe.active && !(held_pad & HidNpadButton_StickL)) {
     if      (pressed & (HidNpadButton_B | HidNpadButton_Up))    swipe_begin(0); /* up    */
     else if (pressed & (HidNpadButton_Y | HidNpadButton_Right)) swipe_begin(1); /* right */
