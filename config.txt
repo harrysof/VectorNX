@@ -1,0 +1,27 @@
+# Vector (vector_nx) config
+
+# language: 'auto' follows the Switch system language, or an ISO code
+# (en, ru, de, fr, es, it, pt, tr, ja, ko, zh_CN, ...).
+language=en
+
+# Internal render size. The compositor upscales to the panel. 960x540 is
+# the default for a stable frame rate; 1280x720 is full quality.
+render_width=1280
+render_height=720
+
+# framerate: hard-locked at 60. The key is kept for compatibility; a value
+# of 30 is ignored and rewritten to 60.
+framerate=60
+
+# log: 1 writes debug.log to the SD card (useful for diagnosing a boot or
+# a crash, but the per-frame lines cost I/O); 0 is the play setting.
+log=0
+
+# perf: 1 arms the low-overhead frame-time harness. It records in RAM and
+# writes sdmc:/switch/vector/perf.csv + perf_summary.txt from a background
+# worker, never from the game thread. 0 leaves it completely off.
+perf=1
+
+# perf_gpu: 1 adds GL_EXT_disjoint_timer_query GPU timing while perf=1.
+# Set to 0 for an A/B run if the timer queries perturb frame time.
+perf_gpu=1

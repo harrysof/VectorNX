@@ -357,11 +357,13 @@ static void nx_choreo_tick(void) {
  * or scene load can reapply the player default underneath us. */
 typedef void  *(*vec_resolve_icall_fn)(const char *);
 typedef void   (*vec_set_int_fn)(int);
+typedef int    (*vec_get_int_fn)(void);
 
 #if VEC_FORCE_FPS
-static void vec_force_target_framerate(void) {
-  static vec_set_int_fn set_tfr, set_vsync;
-  static int resolved;
+static void vec_force_graphics_settings(void) {
+  static vec_set_int_fn set_tfr, set_vsync, set_aa;
+  static vec_get_int_fn get_aa;
+  static int resolved, aa_logged;
   if (!resolved) {
     resolved = 1;
     vec_resolve_icall_fn resolve =
@@ -371,17 +373,50 @@ static void vec_force_target_framerate(void) {
           "UnityEngine.Application::set_targetFrameRate(System.Int32)");
       set_vsync = (vec_set_int_fn)resolve(
           "UnityEngine.QualitySettings::set_vSyncCount(System.Int32)");
+      set_aa = (vec_set_int_fn)resolve(
+          "UnityEngine.QualitySettings::set_antiAliasing(System.Int32)");
+      get_aa = (vec_get_int_fn)resolve(
+          "UnityEngine.QualitySettings::get_antiAliasing()");
     }
-    debugPrintf("[fps] managed overrides: targetFrameRate=%p vSyncCount=%p\n",
-                (void *)set_tfr, (void *)set_vsync);
+    debugPrintf("[fps] managed overrides: targetFrameRate=%p vSyncCount=%p "
+                "antiAliasing=%p/%p\n",
+                (void *)set_tfr, (void *)set_vsync,
+                (void *)set_aa, (void *)get_aa);
   }
   /* Hard-locked 60. Re-asserted every second below; a quality change or a
    * scene load can otherwise put Unity's mobile 30 fps default back. */
   if (set_tfr)   set_tfr(60);
   if (set_vsync) set_vsync(1);
+
+  /* MSAA is the biggest fill-rate cost at 1280x720. Setting QualitySettings'
+   * antiAliasing to 0 makes Unity drop the multisampled target and its resolve;
+   * 4x MSAA can cost more than the entire 60 Hz headroom on this GPU. Re-check
+   * because a quality-level change or scene load can restore the game value. */
+  if (!config.msaa && set_aa) {
+    if (get_aa) {
+      const int aa = get_aa();
+      if (aa != 0) {
+        set_aa(0);
+        if (!aa_logged) {
+          aa_logged = 1;
+          debugPrintf("[gfx] anti-aliasing %d -> 0 (msaa=0)\n", aa);
+        }
+      } else if (!aa_logged) {
+        aa_logged = 1;
+        debugPrintf("[gfx] anti-aliasing already 0 (msaa=0)\n");
+      }
+    } else if (!aa_logged) {
+      aa_logged = 1;
+      set_aa(0);
+      debugPrintf("[gfx] anti-aliasing forced 0 (getter unavailable)\n");
+    }
+  } else if (config.msaa && !aa_logged) {
+    aa_logged = 1;
+    if (get_aa) debugPrintf("[gfx] anti-aliasing %d (msaa=1, left alone)\n", get_aa());
+  }
 }
 #else
-static void vec_force_target_framerate(void) { }
+static void vec_force_graphics_settings(void) { }
 #endif
 
 int main(int argc, char *argv[]) {
@@ -462,8 +497,23 @@ int main(int argc, char *argv[]) {
    * from these values, so a resolution change stays consistent. */
   screen_width  = (config.render_width  >= 640) ? config.render_width  : VEC_FORCE_SCREEN_W;
   screen_height = (config.render_height >= 360) ? config.render_height : VEC_FORCE_SCREEN_H;
-  debugPrintf("[gfx] boot mode=%s render=%dx%d (config)\n",
-              appletGetOperationMode() == AppletOperationMode_Console ? "DOCKED" : "HANDHELD",
+
+  /* Handheld performance mode (opt-in, handheld_quality=0): the GPU budget at
+   * 1280x720 is ~11-12 ms of usable time (the rest is present/compositor cost),
+   * and heavy scenes need 12-16 ms. 960x540 is the fallback when 720p cannot
+   * hold 60 even with MSAA off. Docked mode always honors the config. */
+  const AppletOperationMode _mode = appletGetOperationMode();
+  if (_mode == AppletOperationMode_Handheld && !config.handheld_quality &&
+      (screen_width > VEC_FORCE_SCREEN_W || screen_height > VEC_FORCE_SCREEN_H)) {
+    debugPrintf("[gfx] handheld performance mode: %dx%d -> %dx%d "
+                "(set handheld_quality=1 for the configured size)\n",
+                screen_width, screen_height, VEC_FORCE_SCREEN_W, VEC_FORCE_SCREEN_H);
+    screen_width  = VEC_FORCE_SCREEN_W;
+    screen_height = VEC_FORCE_SCREEN_H;
+  }
+
+  debugPrintf("[gfx] boot mode=%s render=%dx%d (effective)\n",
+              _mode == AppletOperationMode_Console ? "DOCKED" : "HANDHELD",
               screen_width, screen_height);
 
   SDL_SetMainReady();
@@ -698,7 +748,7 @@ int main(int argc, char *argv[]) {
     /* Frame 2 is the earliest point the managed runtime is fully live; a
      * quality change or scene load can reapply Unity's 30 fps mobile default,
      * so re-assert it periodically. */
-    if (frame == 2 || (frame % 60) == 0) vec_force_target_framerate();
+    if (frame == 2 || (frame % 60) == 0) vec_force_graphics_settings();
     if (frame == 2) {
       extern int g_debug_log;
       debugPrintf("[boot] boot complete; log=%d from here\n", config.log);

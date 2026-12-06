@@ -112,6 +112,9 @@ typedef struct {
   int  log;             /* 1 = write debug.log (slow); 0 = play build       */
   int  perf;            /* 1 = arm the RAM frame-time harness (perf.csv)    */
   int  perf_gpu;        /* 1 = add GL timer queries to the harness          */
+  int  wait_cap_ms;     /* lost-wakeup safety cap for cond/futex waits      */
+  int  handheld_quality;/* 1 = allow >960x540 render in handheld mode       */
+  int  msaa;            /* 0 = force anti-aliasing off; 1 = game default    */
 } Config;
 
 extern Config config;

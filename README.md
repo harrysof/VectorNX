@@ -94,14 +94,19 @@ log=0
 | Setting | What it does |
 |---|---|
 | `language` | `auto`, or a code such as `en`, `ru`, `ja`, `zh_CN` |
-| `render_width` / `render_height` | Render size. `960x540` is fastest; use `1280` / `720` for best quality |
+| `render_width` / `render_height` | Render size. `960x540` is the stable-60 setting; `1280` / `720` is best quality but is GPU-bound in heavy scenes |
+| `handheld_quality` | `1` (default) keeps the configured size in handheld; `0` caps handheld rendering at `960x540` as a last-resort performance mode |
+| `msaa` | `0` (default) forces anti-aliasing off for a large GPU saving at 720p; `1` keeps the game's requested MSAA |
 | `framerate` | Locked to 60. Other values are ignored |
 | `log` | `1` writes `debug.log` for troubleshooting, `0` for normal play |
 | `perf` | `1` arms the low-overhead frame-time harness (`perf.csv`, `perf_summary.txt`); `0` is off |
 | `perf_gpu` | `1` adds GL timer-query GPU timing while `perf=1`; set `0` for an A/B run |
+| `wait_cap_ms` | Safety cap for otherwise infinite cond/futex waits. Default `100`; must stay above one 60 Hz frame. `16` was the old value; the A/B showed it was not the 60 fps limiter |
 
-The perf harness records in RAM and flushes from a background worker, so it does
-not put SD writes on the render thread. See
+With `perf=1`, boot creates `perf.csv` (header only) and `perf_status.txt`; if
+those are absent, check `debug.log` for `[perf] armed` and confirm you copied the
+latest NRO. The harness records in RAM and flushes from a background worker, so
+it does not put SD writes on the render thread. See
 [docs/PERFORMANCE.md](docs/PERFORMANCE.md) for the frame path, the repeatable
 3x3000-frame test, and how to read the CSV. `python tools/perf_report.py
 perf.csv` prints the summary and run-to-run variance.

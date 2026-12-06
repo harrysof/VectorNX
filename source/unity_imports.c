@@ -179,6 +179,50 @@ static EGLBoolean vec_eglSwapInterval(EGLDisplay dpy, EGLint interval) {
   return eglSwapInterval(dpy, 1);
 }
 
+#ifndef EGL_SAMPLE_BUFFERS
+#define EGL_SAMPLE_BUFFERS 0x3032
+#endif
+#ifndef EGL_SAMPLES
+#define EGL_SAMPLES 0x3033
+#endif
+
+/* Drop multisampled EGL configs when msaa=0. Unity may create a multisampled
+ * window surface directly from the chosen config; the managed QualitySettings
+ * override alone would not remove that cost. Non-MSAA configs with the same
+ * colour/depth bits always exist, so the engine still gets a valid config. */
+static EGLBoolean vec_eglChooseConfig(EGLDisplay dpy, const EGLint *attrib_list,
+                                      EGLConfig *configs, EGLint config_size,
+                                      EGLint *num_config) {
+  static int logged;
+  EGLint samples = -1, buffers = -1;
+  if (attrib_list) {
+    for (const EGLint *a = attrib_list; a[0] != EGL_NONE; a += 2) {
+      if (a[0] == EGL_SAMPLE_BUFFERS) buffers = a[1];
+      else if (a[0] == EGL_SAMPLES)  samples = a[1];
+    }
+  }
+  EGLBoolean r = eglChooseConfig(dpy, attrib_list, configs, config_size, num_config);
+  if (!logged) {
+    logged = 1;
+    debugPrintf("[gfx] eglChooseConfig: requested samples=%d buffers=%d, msaa=%s\n",
+                (int)samples, (int)buffers, config.msaa ? "game default" : "off");
+  }
+
+  if (r && !config.msaa && configs && num_config && *num_config > 0) {
+    EGLint total = *num_config;
+    if (total > config_size) total = config_size;
+    EGLint out = 0;
+    for (EGLint i = 0; i < total; i++) {
+      EGLint s = 0, b = 0;
+      if (!eglGetConfigAttrib(dpy, configs[i], EGL_SAMPLES, &s)) s = 0;
+      if (!eglGetConfigAttrib(dpy, configs[i], EGL_SAMPLE_BUFFERS, &b)) b = 0;
+      if (s == 0 && b == 0) configs[out++] = configs[i];
+    }
+    if (out > 0) *num_config = out;
+  }
+  return r;
+}
+
 DynLibFunction unity_dynlib_functions[] = {
   { "ALooper_acquire", (uintptr_t)&ALooper_acquire },
   { "ALooper_forThread", (uintptr_t)&ALooper_forThread },
@@ -221,7 +265,7 @@ DynLibFunction unity_dynlib_functions[] = {
   { "div", (uintptr_t)&div },
   { "dladdr", (uintptr_t)&z_stub0 },
   { "dup", (uintptr_t)&z_dup },
-  { "eglChooseConfig", (uintptr_t)&eglChooseConfig },
+  { "eglChooseConfig", (uintptr_t)&vec_eglChooseConfig },
   { "eglCreatePbufferSurface", (uintptr_t)&eglCreatePbufferSurface },
   { "eglGetCurrentContext", (uintptr_t)&eglGetCurrentContext },
   { "eglGetCurrentSurface", (uintptr_t)&eglGetCurrentSurface },

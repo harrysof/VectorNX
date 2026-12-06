@@ -174,7 +174,6 @@ static int ensure_cond(pthread_cond_t **cnd) {
 int pthread_cond_broadcast_fake(pthread_cond_t **cnd) { if (ensure_cond(cnd) < 0) return -1; return pthread_cond_broadcast(*cnd); }
 int pthread_cond_signal_fake(pthread_cond_t **cnd) { if (ensure_cond(cnd) < 0) return -1; return pthread_cond_signal(*cnd); }
 int pthread_cond_destroy_fake(pthread_cond_t **cnd) { if (cnd && (uintptr_t)*cnd >= 0x10000) { pthread_cond_destroy(*cnd); free(*cnd); *cnd = NULL; } return 0; }
-#define COND_WAIT_CAP_MS 16
 int pthread_cond_wait_fake(pthread_cond_t **cnd, pthread_mutex_t **mtx) {
   if (ensure_cond(cnd) < 0 || ensure_mutex(mtx) < 0) return -1;
   diag_wait_enter(DIAG_W_COND, *cnd);
@@ -184,19 +183,22 @@ int pthread_cond_wait_fake(pthread_cond_t **cnd, pthread_mutex_t **mtx) {
   // bionic-static-cond object mismatch across signal/wait -- would then hang the
   // whole engine forever (every worker idle, UnityMain parked in
   // svcWaitProcessWideKeyAtomic == the observed frame-2 deadlock). Waking every
-  // ~16ms and returning as a spurious wakeup lets the caller re-check its
-  // predicate (POSIX-legal: correct waiters always loop on the predicate), which
-  // breaks a lost-wakeup stall without changing correct behaviour.
+  // config.wait_cap_ms (default 100ms) and returning as a spurious wakeup lets
+  // the caller re-check its predicate (POSIX-legal: correct waiters always loop
+  // on the predicate), which breaks a lost-wakeup stall without changing correct
+  // behaviour. The cap must stay well above one 60 Hz frame. 16 ms was the
+  // old value; the 16-vs-100 A/B showed it was not the steady-state limiter,
+  // so it is kept only as an A/B setting.
   struct timespec cap;
   clock_gettime(CLOCK_MONOTONIC, &cap);
-  long add = COND_WAIT_CAP_MS * 1000000L;
+  long add = (long)(config.wait_cap_ms > 0 ? config.wait_cap_ms : 100) * 1000000L;
   cap.tv_sec  += (cap.tv_nsec + add) / 1000000000L;
   cap.tv_nsec  = (cap.tv_nsec + add) % 1000000000L;
   int r = pthread_cond_timedwait(*cnd, *mtx, &cap);
   diag_wait_exit();
   return (r == ETIMEDOUT) ? 0 : r;   // timeout -> report as spurious wakeup
 }
-// Bound every timed cond-wait to at most COND_WAIT_CAP_MS. The .so libs (libc++
+// Bound every timed cond-wait to at most config.wait_cap_ms. The .so libs (libc++
 // std::condition_variable, and Swappy's frame pacer) compute an ABSOLUTE deadline
 // against CLOCK_MONOTONIC, but newlib/libnx's pthread_cond_timedwait may measure
 // "now" against a different clock -- a mismatch turns a ~16 ms vsync wait into an
@@ -210,7 +212,7 @@ int pthread_cond_timedwait_fake(pthread_cond_t **cnd, pthread_mutex_t **mtx, con
   if (ensure_cond(cnd) < 0 || ensure_mutex(mtx) < 0) return -1;
   struct timespec now, cap;
   clock_gettime(CLOCK_MONOTONIC, &now);
-  long add = COND_WAIT_CAP_MS * 1000000L;
+  long add = (long)(config.wait_cap_ms > 0 ? config.wait_cap_ms : 100) * 1000000L;
   cap.tv_sec  = now.tv_sec + (now.tv_nsec + add) / 1000000000L;
   cap.tv_nsec = (now.tv_nsec + add) % 1000000000L;
   // honor the caller's deadline if it's sooner than our cap; else clamp to cap

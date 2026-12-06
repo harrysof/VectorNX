@@ -128,6 +128,14 @@ fn write_config(out: &Path, opts: &InstallOptions) -> Result<()> {
          render_width={w}\n\
          render_height={h}\n\
          \n\
+         # handheld_quality: 0 caps handheld rendering at 960x540 for a stable\n\
+         # 60 fps; 1 keeps render_width/height in handheld too.\n\
+         handheld_quality={hq}\n\
+         \n\
+         # msaa: 0 forces anti-aliasing off (biggest GPU saving at 720p);\n\
+         # 1 keeps the game's requested MSAA.\n\
+         msaa={msaa}\n\
+         \n\
          # Hard-locked at 60 fps; 30 is ignored by the loader.\n\
          framerate=60\n\
          \n\
@@ -137,10 +145,17 @@ fn write_config(out: &Path, opts: &InstallOptions) -> Result<()> {
          # perf: 1 arms the frame-time harness; 0 is off.\n\
          perf=0\n\
          # perf_gpu: 1 adds GL timer-query GPU timing while perf=1.\n\
-         perf_gpu=1\n",
+         perf_gpu=1\n\
+         \n\
+         # wait_cap_ms: safety timeout for otherwise infinite waits. Must stay\n\
+         # above one 60 Hz frame (16.67 ms). 16 ms was the old value; the A/B\n\
+         # showed it was not the 60 fps limiter.\n\
+         wait_cap_ms=100\n",
         language = language,
         w = opts.width,
         h = opts.height,
+        hq = if opts.width > 960 || opts.height > 540 { 1 } else { 0 },
+        msaa = if opts.width > 960 || opts.height > 540 { 1 } else { 0 },
         log = if opts.log { 1 } else { 0 },
     );
     fs::write(out.join("config.txt"), text)?;

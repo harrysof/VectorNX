@@ -156,7 +156,7 @@ int gettid_fake(void) {
 // progress. Wait queues are hashed by uaddr into a bucket array; FUTEX_WAKE wakes
 // the whole bucket (waiters re-check *uaddr, so over-broad wakes are harmless).
 // The bucket mutex serializes compare-and-sleep against wakers so no wake is lost.
-// Infinite waits are capped at 16ms and return as if woken: under load a wake can
+// Infinite waits are capped (config.wait_cap_ms, default 100 ms) and return as if woken: under load a wake can
 // be missed (the Unity Job System / GC otherwise deadlock), and a bounded re-poll
 // recovers it safely since the waiter re-checks *uaddr before proceeding.
 #define FUTEX_WAIT        0
@@ -184,7 +184,8 @@ static long futex_impl(volatile int32_t *uaddr, int op, int val, const struct ti
       }
     } else {
       diag_futex_spin(uaddr); // beacon: alive-but-spinning if value never flips
-      condvarWaitTimeout(&futex_cond[h], &futex_lock[h], 16000000ULL); // capped infinite wait
+      const u64 cap_ms = (u64)(config.wait_cap_ms > 0 ? config.wait_cap_ms : 100);
+      condvarWaitTimeout(&futex_cond[h], &futex_lock[h], cap_ms * 1000000ULL);
     }
     mutexUnlock(&futex_lock[h]);
     return ret;

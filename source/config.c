@@ -9,6 +9,10 @@
  *   log=0|1                  debug.log on/off
  *   perf=0|1                 RAM frame-time harness on/off
  *   perf_gpu=0|1             GL timer-query GPU timing when perf=1
+ *   wait_cap_ms=100          lost-wakeup cap for cond/futex waits
+ *   handheld_quality=0|1     0 = cap handheld render at 960x540 (performance)
+ *                           1 = honour render_width/height in handheld (default)
+ *   msaa=0|1                 0 = force anti-aliasing off, 1 = game default
  *
  * The defaults are 960x540: 16:9, 75% of the panel, and enough headroom for a
  * stable frame rate. 1280x720 is available by setting both keys.
@@ -28,6 +32,9 @@ Config config = {
   .log = 0,
   .perf = 0,
   .perf_gpu = 1,
+  .wait_cap_ms = 100,
+  .handheld_quality = 1,
+  .msaa = 0,
 };
 
 static int clamp_int(int v, int lo, int hi) {
@@ -87,9 +94,24 @@ int read_config(const char *file) {
       seen |= 64;
       continue;
     }
+    if (sscanf(line, "wait_cap_ms=%d", &ival) == 1) {
+      config.wait_cap_ms = clamp_int(ival, 1, 1000);
+      seen |= 128;
+      continue;
+    }
+    if (sscanf(line, "handheld_quality=%d", &ival) == 1) {
+      config.handheld_quality = (ival != 0) ? 1 : 0;
+      seen |= 256;
+      continue;
+    }
+    if (sscanf(line, "msaa=%d", &ival) == 1) {
+      config.msaa = (ival != 0) ? 1 : 0;
+      seen |= 512;
+      continue;
+    }
   }
   fclose(f);
-  return (seen == 127) ? 0 : 1;
+  return (seen == 1023) ? 0 : 1;
 }
 
 int write_config(const char *file) {
@@ -103,9 +125,18 @@ int write_config(const char *file) {
     "language=%s\n"
     "\n"
     "# Internal render size. The compositor upscales to the panel. 960x540 is\n"
-    "# the default for a stable frame rate; 1280x720 is full quality.\n"
+    "# the default for a stable 60 fps; 1280x720 is full quality.\n"
     "render_width=%d\n"
     "render_height=%d\n"
+    "\n"
+    "# handheld_quality: 1 keeps render_width/height in handheld (720p by\n"
+    "# default). 0 caps the render size at 960x540 as a last-resort performance\n"
+    "# mode; 720p with msaa=0 and perf=0 is the normal quality setting.\n"
+    "handheld_quality=%d\n"
+    "\n"
+    "# msaa: 0 forces anti-aliasing off, which is the largest GPU saving at\n"
+    "# 720p. 1 keeps the game's requested MSAA (sharper edges, slower).\n"
+    "msaa=%d\n"
     "\n"
     "# framerate: hard-locked at 60. The key is kept for compatibility; a value\n"
     "# of 30 is ignored and rewritten to 60.\n"
@@ -122,10 +153,15 @@ int write_config(const char *file) {
     "\n"
     "# perf_gpu: 1 adds GL_EXT_disjoint_timer_query GPU timing while perf=1.\n"
     "# Set to 0 for an A/B run if the timer queries perturb frame time.\n"
-    "perf_gpu=%d\n",
+    "perf_gpu=%d\n"
+    "\n"
+    "# wait_cap_ms: safety timeout for otherwise infinite condition/futex waits.\n"
+    "# It must be comfortably above one frame (16.67 ms). 16 ms was the old\n"
+    "# value; it is kept only for an A/B and was not the 60 fps limiter.\n"
+    "wait_cap_ms=%d\n",
     config.language[0] ? config.language : "auto",
-    config.render_width, config.render_height,
-    config.log, config.perf, config.perf_gpu);
+    config.render_width, config.render_height, config.handheld_quality,
+    config.msaa, config.log, config.perf, config.perf_gpu, config.wait_cap_ms);
   fclose(f);
   return 0;
 }

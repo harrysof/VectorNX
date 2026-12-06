@@ -1,8 +1,11 @@
 # VectorNX frame-time investigation
 
-Status: harness implemented; hardware measurement still required. No frame-time
-numbers in this document are invented. The existing `debug.log` excerpts in the
-task are treated as the only hardware evidence so far.
+Status: harness implemented and hardware-measured. The 16 vs 100 ms wait-cap
+A/B is complete (section 3); the GPU is the limiter at 1280x720. 540p fits the
+budget but is visibly soft, so the port keeps 720p and disables MSAA plus the
+play-mode harness instead. 960x540 remains an opt-in fallback. All numbers below
+come from the harness's `perf.csv`, except where a section says it is reading
+the older `debug.log`.
 
 ## 1. Where a frame goes
 
@@ -72,16 +75,19 @@ Thread creation:
   and `pthread_setschedparam` are no-ops (`imports.c:244,310`). All engine
   threads therefore run at the newlib default priority unless a component sets
   it explicitly.
-- Every untimed `pthread_cond_wait` is capped at 16 ms
-  (`imports.c:176-197`). Timed waits are also clamped to 16 ms
-  (`imports.c:198-224`). This is a lost-wakeup safety net, but it also wakes
-  waiters once per frame, which matters for pacing.
+- Every untimed and timed `pthread_cond_wait` / futex wait is capped by
+  `config.wait_cap_ms` (default 100 ms; `16` was the old hardcoded value)
+  (`imports.c:176-224`, `libc_shim.c:172-196`). This is a lost-wakeup safety
+  net. The 16 vs 100 ms A/B is in section 3: it does not change steady-state
+  frame pacing when the GPU is under budget.
 - boot.config worker caps are appended in `unity_jni.c:367-390`
   (`background=3`, `job=2`).
 
-## 2. What the supplied log already suggests
+## 2. Initial deductions from the supplied log (superseded by section 3)
 
-These are deductions from the task's log summary, not new measurements:
+These are deductions from the task's log summary, not new measurements. The
+per-frame data in section 3 replaces the audio-beat and wait-cap hypotheses
+below; keep this section only to show what the old log could and could not say.
 
 - 60.1 fps before the level proves the pipeline can hit 60 with the current
   pacing patches. The in-level deficit is added work or added jitter.
@@ -110,7 +116,66 @@ slow. A 1-2 ms audio callback every ~21 ms beats against 60 Hz and lands on a
 frame every 7-9 frames; that matches the observed recurrence. The harness's
 `audio_cpu_ms`/`fmod_cpu_ms` on the 33 ms frames will confirm or reject it.
 
-## 3. What the old log can and cannot say
+## 3. Hardware A/B: 16 ms vs 100 ms wait cap (2026-12-06)
+
+Two builds were measured at 1280x720, handheld, `perf=1`, `perf_gpu=1`: the old
+hardcoded 16 ms cap and the same source with `wait_cap_ms=100`. The captures are
+partial windows, not a clean 3x3000 protocol, but they answer the cap question.
+
+Light scenes (GPU <= 11 ms):
+
+| build | n | total p50 | total p95 | >20 ms |
+|---|---:|---:|---:|---:|
+| 16 ms cap | 1955 | 16.68 | 16.98 | 4.5% |
+| 100 ms cap | 2932 | 16.67 | 16.91 | 3.6% |
+
+Both hold 60 fps. The cap change is neutral, with a marginally tighter p95. The
+first read of the baseline over-interpreted the 16.7-20 ms bucket: most of those
+frames were 16.7-17.0 ms, a threshold artifact, not a 3 ms pacing error.
+
+The 100 ms run contains the heavier scenes as well. Grouped by per-frame GPU
+time (all captures, warm-up excluded where available):
+
+| per-frame gpu_ms | frames | total p50 | >20 ms |
+|---|---:|---:|---:|
+| <= 8 | 1519 | 16.67 | 0.9% |
+| 8-10 | 365 | 16.49 | 4.9% |
+| 10-11 | 2456 | 16.68 | 2.4% |
+| 11-12 | 284 | 17.03 | 17.3% |
+| 12-13 | 235 | 20.36 | 58.7% |
+| 13-14 | 141 | 22.17 | 73.8% |
+| 14-16 | 83 | 21.42 | 80.7% |
+
+The same threshold appears in the 16 ms build: 10-12 ms GPU still holds about
+16.8 ms; 12-14 ms GPU produces 20-23 ms frames. A two-dimensional split confirms
+it is not CPU co-variance: GPU 10-12 ms with main CPU >= 4 ms has a 16.94 ms
+median, while GPU 12-14 ms breaks to 20-22 ms even with main CPU < 4 ms. Audio,
+swap and preemption remain excluded by the same run (0.05 ms, 0.2 ms, and main
+priority 44 vs worker 59).
+
+So the remaining limit is **GPU throughput at 1280x720**, not wait handling. The
+effective budget is about 12 ms of GPU time, not 16.7 ms: roughly 4-5 ms of the
+frame is present/compositor work that does not overlap the app's GL work. The
+heaviest scenes need 12-16 ms at 720p, hence the 20-22 ms frames and the 33/50 ms
+vsync-multiple hitches when a frame misses.
+
+At 960x540 (56% of the pixels) the same GL work should fall to 7-9 ms, which is
+inside the measured budget. That is the performance fallback, but it is visibly
+soft on the 720p panel. The port therefore keeps 1280x720 by default and removes
+the largest GPU costs that are under loader control: `msaa=0` drops Unity's
+multisampled target and its resolve, and `perf=0` removes the timer-query
+overhead from play. `handheld_quality=0` is still available as a last-resort
+960x540 mode; `handheld_quality=1` (default) honors the configured size.
+
+The isolated ~54 ms hitches (one every few seconds in some areas) are not
+explained by GPU time and cluster around scene transitions and asset work. They
+are tracked separately from the steady-state frame rate.
+
+`wait_cap_ms` stays configurable. 100 ms is the current default; `16` reproduces
+the old behavior for an A/B. A lost-wakeup backstop above one frame is correct,
+but it is not the 60 fps fix.
+
+## 4. What the old log can and cannot say
 
 The old `[perf] frame N took Xms` line is the wall time of
 `Unity_nativeRender()` (`main.c`, old block), not the interval between frames.
@@ -132,7 +197,7 @@ eight boot-time opens were re-printed ~42 times. Fixed in `libc_shim.c`: each
 slot now carries a sequence number and only entries added since the previous
 dump are printed once.
 
-## 4. Harness
+## 5. Harness
 
 Config (`config.txt`, defaults are safe):
 
@@ -140,13 +205,20 @@ Config (`config.txt`, defaults are safe):
 log=0
 perf=0          # 1 = arm the RAM frame-time harness
 perf_gpu=1      # 1 = add GL_EXT_disjoint_timer_query GPU timing when perf=1
+wait_cap_ms=100 # lost-wakeup backstop for otherwise infinite cond/futex waits
+handheld_quality=1 # 1 = honor render size in handheld; 0 = cap at 960x540
+msaa=0          # 0 = force anti-aliasing off; 1 = keep the game's MSAA
 ```
 
 With `perf=0` the only cost is one branch at each entry point; no worker thread,
 no ring, no SD I/O. The ~336 KB ring is `calloc`'d only when `perf=1` and is
 freed at shutdown, so the off build does not pay for it in BSS.
 
-With `perf=1`:
+With `perf=1`, boot creates `perf.csv` (header only) and `perf_status.txt`
+(`perf init: ...`) before the first frame. If those files do not appear, the
+setting did not reach the loader, an old NRO is running, or the SD path is not
+writable; check `debug.log` for `[perf] armed` / the failure line. If they appear
+but contain no rows, the worker or capture/flush path is the problem.
 
 - render thread records a 52-byte struct per frame in a 4096-entry RAM ring:
   frame, capture id, capture frame, t_ms, frame interval, nativeRender time,
@@ -207,10 +279,11 @@ counts per 1000 frames for total, pre, render, main-thread CPU, audio-callback
 CPU, swap and GPU, plus slow-frame buckets (16.7-20, 20-25, 25-33.3, 33.3-40,
 40-50, >50 ms).
 
-## 5. Repeatable test
+## 6. Repeatable test
 
 Use the same level and the same route or an idle spot, handheld, `1280x720`,
-`log=0`, `perf=1`, `perf_gpu=1`.
+`log=0`, `perf=1`, `perf_gpu=1`. Use `960x540` (`handheld_quality=0`) only for
+the performance-fallback comparison.
 
 1. Boot to the level and wait until it is playable.
 2. Hold L+R+StickL for 30 frames to start capture N.
@@ -239,7 +312,7 @@ one pair with `perf_gpu=0` and one with `perf_gpu=1`; if the GPU-on numbers are
 worse by more than run variance, the timer queries perturb timing and only the
 GPU-off runs should be used for pacing comparisons.
 
-## 6. What to look for (STEP 3)
+## 7. What to look for (STEP 3)
 
 The report applies the requested rules to each capture:
 
@@ -251,49 +324,47 @@ The report applies the requested rules to each capture:
 - render and GPU both under budget but intervals still 20-24 ms -> pacing or
   scheduler jitter, not raw frame work.
 
-`perf_threads.csv` is sampled at 1 Hz, so it can identify a thread consuming
-20-30% of a core, but it cannot resolve a 3 ms preemption spike. If the verdict
-is scheduling jitter, the next experiment is a thread-priority/affinity A/B,
-not a rendering change.
+The A/B verdict is GPU throughput, not the wait cap: with GPU <= 11 ms the frame
+interval is 16.67-17.0 ms in both builds; with GPU 12-16 ms it is 20-22 ms even
+when the main thread uses less than 4 ms of CPU. Swap, audio and preemption are
+all below their thresholds. The fix must remove 2-4 ms of GPU work at 720p:
+`msaa=0` is the first lever, with 960x540 as the fallback if a scene still
+cannot hold 60.
 
-## 7. Candidate causes (not yet confirmed)
+## 8. Candidate causes, after the A/B
 
-Ranked by what the code makes plausible; each needs the harness before a fix.
+The measurements and the 16 vs 100 ms comparison changed the ranking:
 
-1. **A periodic 1-2 ms spike (audio callback or worker preemption).** This is
-   the best fit for a fixed 7-9 frame recurrence and for 20-24 ms nativeRender
-   durations that are not vsync multiples. The SDL callback asks for 1024
-   frames at 48 kHz (46.875 Hz); beat against 60 Hz gives a 4.57-frame period
-   (9.14 every other beat). If SDL actually returns 44.1 kHz (43.07 Hz), the
-   beat is 7.08 frames, very close to the observed recurrence. FMOD's 256-frame
-   buffers make 172-188 Hz completions at 44.1/48 kHz, whose beats with 60 Hz
-   also fall in the 7-8 frame range. The `audio_cb`/`fmod_cb` counters,
-   `audio_cpu_ms`/`fmod_cpu_ms`, and the summary's "slow frames with a
-   callback" lines test this directly.
-2. **Main-thread preemption.** `pthread_create_fake()` drops Unity's requested
-   priorities/affinity. Five engine workers plus audio and the loader share
-   three cores at the same default priority. The per-thread CSV records actual
-   `priority`/`affinity`; if the audio/job threads are 0x2C like the main
-   thread, this is structurally confirmed.
-3. **GPU work at 1280x720.** The pre-level menu hit 60.1 fps; in-level work adds
-   sprites/particles. `perf_gpu` answers this directly, but a GPU-bound run
-   should show broad GPU times near the budget on most frames, not a clean 7-9
-   frame recurrence.
-4. **Swap is not actually throttling.** If `swap_ms` is near zero on most
-   frames, the engine is free-running and `nativeRender` duration is not the
-   frame rate. The NWindow swap interval is set, but Mesa WSI may build its own
-   swapchain; the harness measures the real call.
-5. **16 ms condition-variable cap.** Every untimed wait becomes a 16 ms timed
-   wait. It prevents lost-wakeup hangs but turns long waits into 60 Hz wakeups
-   and can add latency to job/audio handoffs.
-6. **Cursor overlay cost.** `nxp_draw()` issues ~20 GL state queries and a draw
-   call before every swap while the cursor is visible (default). Press `+` to
-   hide it for one A/B run; the harness does not depend on it.
-7. **Memory pressure.** The boot log reports ~3 MB "free", but that value comes
-   from `InfoType_TotalMemorySize`/`UsedMemorySize` (process address-space
-   accounting), not necessarily physical DRAM. The harness records the same
-   numbers at every flush; a falling free value over time is the signal. Do not
-   disable GC further or shrink the heap without that evidence.
+1. **GPU work at 1280x720 -- confirmed for the heavy scenes.** The GPU-time
+   dose-response and the CPU cross-tab are unambiguous: 12-16 ms of GPU time
+   produces 20-22 ms frames even when the main thread is under 4 ms. The
+   720p path removes MSAA and the play-mode harness; 960x540 is the fallback
+   if that is not enough.
+2. **Present/compositor time -- confirmed as a budget cost.** The interval holds
+   at 16.67 ms only while GPU + main CPU is below ~12 ms. The other ~4-5 ms does
+   not overlap the app's GL work and does not appear in `swap_ms`. Do not treat
+   16.7 ms as the usable GPU budget; use ~11-12 ms.
+3. **Wait cap -- excluded as the cause.** `wait_cap_ms=16` and `100` both hold
+   60 fps at the same GPU load; p95 differs by 0.07 ms. Keep the knob for
+   diagnostics, but it is not the 60 fps fix.
+4. **Audio callback -- excluded.** SDL callback CPU 0.04-0.07 ms, FMOD ~0.00 ms;
+   callbacks occur in most frames, so total slow-frame correlation was
+   misleading. The counters/CPU columns remain for regression.
+5. **Same-priority worker preemption -- excluded.** Main thread priority is 44
+   (`0x2C`); workers and audio are 59 (`0x3B`). Affinity is 0x7 for everyone; a
+   core-pinning experiment is still possible but not the first fix.
+6. **Swap is not throttling.** `swap_ms` is 0.16-0.29 ms, so `eglSwapBuffers` is
+   not the pacing wait. The observed blocking happens inside nativeRender.
+7. **Memory pressure -- not supported.** Used 3185 MB / free 3 MB is process
+   address-space accounting, not proof of physical DRAM pressure. The harness
+   logs it per flush; do not shrink the heap or disable GC further without a
+   falling trend.
+8. **Remaining hitches.** Frames around 54 ms (three vsync periods plus present
+   cost) cluster around scene/asset transitions. They are not explained by GPU
+   time and need `log=1` open/read/mmap/shader instrumentation; do not average
+   them into the steady-state result or try to fix them with a pacing knob.
 
-Do not change several of these at once. The point of the harness is to pick the
-one the data supports.
+Do not change several of these at once. The port keeps 720p and removes MSAA
+(`msaa=0`) plus the play-mode harness; `handheld_quality=0` is the 960x540
+fallback if a particular scene still cannot hold 60. The remaining work is the
+scene/asset hitches in item 8.

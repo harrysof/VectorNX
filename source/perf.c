@@ -44,6 +44,10 @@
 #define PF_OVER50  0x0004u
 #define PF_CPU_VALID 0x0008u
 
+#define PERF_CSV_HEADER \
+  "frame,capture,cap_frame,t_ms,total_ms,pre_ms,render_ms,main_cpu_ms," \
+  "audio_cb,fmod_cb,audio_cpu_ms,fmod_cpu_ms,swap_ms,gpu_ms,flags\n"
+
 typedef struct {
   uint32_t frame;
   uint32_t capture;
@@ -503,8 +507,7 @@ static void perf_flush(void) {
   FILE *csv = fopen(GAME_HOME "/perf.csv", "a+");
   if (!csv) return;
   fseek(csv, 0, SEEK_END);
-  if (ftell(csv) == 0)
-    fputs("frame,capture,cap_frame,t_ms,total_ms,pre_ms,render_ms,main_cpu_ms,audio_cb,fmod_cb,audio_cpu_ms,fmod_cpu_ms,swap_ms,gpu_ms,flags\n", csv);
+  if (ftell(csv) == 0) fputs(PERF_CSV_HEADER, csv);
 
   FILE *sum = fopen(GAME_HOME "/perf_summary.txt", "a");
   FILE *thr = fopen(GAME_HOME "/perf_threads.csv", "a+");
@@ -724,13 +727,44 @@ static void perf_worker(void *arg) {
   }
 }
 
+/* Boot-time proof that perf=1 actually reached this module. This is the only
+ * write done on the game thread: no frame data, just a header/status file so a
+ * missing perf.csv immediately distinguishes "harness off/old NRO" from
+ * "worker never flushed". */
+static void perf_prepare_files(const char *status) {
+  FILE *csv = fopen(GAME_HOME "/perf.csv", "a+");
+  if (csv) {
+    fseek(csv, 0, SEEK_END);
+    if (ftell(csv) == 0) fputs(PERF_CSV_HEADER, csv);
+    fclose(csv);
+  } else {
+    debugPrintf("[perf] cannot create/open %s/perf.csv\n", GAME_HOME);
+  }
+  FILE *st = fopen(GAME_HOME "/perf_status.txt", "a");
+  if (st) {
+    fprintf(st, "%s\n", status);
+    fclose(st);
+  } else {
+    debugPrintf("[perf] cannot create/open %s/perf_status.txt\n", GAME_HOME);
+  }
+}
+
 void perf_init(void) {
   g_perf_on = 0;
   if (!config.perf) return;
+  {
+    char status[160];
+    snprintf(status, sizeof status,
+             "perf init: render=%dx%d perf_gpu=%d log=%d",
+             screen_width, screen_height, config.perf_gpu, config.log);
+    perf_prepare_files(status);
+  }
 
   size_t bytes = (size_t)PERF_RING * (sizeof(PerfFrame) + 2 * sizeof(PerfSide));
   void *mem = calloc(1, bytes);
   if (!mem) {
+    perf_prepare_files("perf init: ring allocation FAILED; harness off");
+    fsdevCommitDevice("sdmc");
     debugPrintf("[perf] ring allocation (%u bytes) failed; harness off\n",
                 (unsigned)bytes);
     return;
@@ -771,11 +805,17 @@ void perf_init(void) {
     g_run = 0;
     free(mem);
     g_ring = NULL; g_swap_ring = NULL; g_gpu_ring = NULL;
+    char status[96];
+    snprintf(status, sizeof status, "perf init: worker start FAILED rc=0x%x", rc);
+    perf_prepare_files(status);
+    fsdevCommitDevice("sdmc");
     debugPrintf("[perf] worker start failed rc=0x%x; harness off\n", rc);
     return;
   }
   g_started = 1;
   g_perf_on = 1;
+  perf_prepare_files("perf init: worker started; waiting for frames");
+  fsdevCommitDevice("sdmc");
   debugPrintf("[perf] armed: ring=%u frames, GPU timer=%s, flush worker prio=0x3B\n",
               PERF_RING, config.perf_gpu ? "requested" : "off");
 }
