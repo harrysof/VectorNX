@@ -43,6 +43,7 @@ typedef struct ALooper       ALooper;
  * ========================================================================== */
 static u32 g_w = 720, g_h = 1280;   /* fbstub45 PORTRAIT (stable) */
 extern int screen_width, screen_height;   /* the render resolution main.c resolved (config/auto) */
+extern int vec_gameplay_mode(void);       /* main.c: 1 while the Level scene is active */
 
 /* One present per display refresh for 60 fps, one every second refresh for 30.
  *
@@ -334,14 +335,24 @@ static void swipe_begin(int dir) {
   static int logged_controls;
   if (!logged_controls) {
     logged_controls = 1;
-    debugPrintf("[input] controller swipes: B/D-pad Up=up Y/D-pad Right=right "
-                "A/D-pad Down=down X/D-pad Left=left; ZL/ZR=tap; "
+    debugPrintf("[input] controller: gameplay B/Y/A/X or D-pad=swipes, "
+                "ZL/ZR=tap; menu D-pad=navigate, A=tap, B=back; "
                 "right-stick click=Back; left-stick click+D-pad=sensitivity\n");
   }
 
   float cx = (float)screen_width  * 0.5f;
   float cy = (float)screen_height * 0.5f;
-  if (nxp_cursor_visible()) nxp_cursor_pos(&cx, &cy);
+  const int gameplay = vec_gameplay_mode();
+  /* Gameplay swipes stay anchored to the last cursor position even while the
+   * overlay is hidden -- hiding is cosmetic, not a position reset. */
+  if (gameplay) nxp_cursor_pos(&cx, &cy);
+  static int logged_mode = -1;
+  if (gameplay != logged_mode) {
+    logged_mode = gameplay;
+    debugPrintf("[input] gesture profile: %s\n",
+                gameplay ? "gameplay (cursor-anchored swipes)"
+                         : "menu (fixed-center swipes)");
+  }
 
   float d = (screen_width < screen_height ? (float)screen_width : (float)screen_height) * 0.30f;
   if (d < 96.0f) d = 96.0f;
@@ -429,11 +440,22 @@ void android_native_feed_hid(inject_fn inject, void *env, void *thiz){
   const u64 pressed = padGetButtonsDown(&g_pad);
   const u64 held_pad = padGetButtons(&g_pad);
   g_last_held = held_pad;
+  const int menu_mode = !vec_gameplay_mode();
   if (!g_swipe.active && !(held_pad & HidNpadButton_StickL)) {
-    if      (pressed & (HidNpadButton_B | HidNpadButton_Up))    swipe_begin(0); /* up    */
-    else if (pressed & (HidNpadButton_Y | HidNpadButton_Right)) swipe_begin(1); /* right */
-    else if (pressed & (HidNpadButton_A | HidNpadButton_Down))  swipe_begin(2); /* down  */
-    else if (pressed & (HidNpadButton_X | HidNpadButton_Left))  swipe_begin(3); /* left  */
+    if (menu_mode) {
+      /* Menu: D-pad navigates with fixed-centre swipes. A is handled by
+       * nx_pointer as a tap, B becomes Back below, and the face buttons do
+       * not fire movement swipes. */
+      if      (pressed & HidNpadButton_Up)    swipe_begin(0); /* up    */
+      else if (pressed & HidNpadButton_Right) swipe_begin(1); /* right */
+      else if (pressed & HidNpadButton_Down)  swipe_begin(2); /* down  */
+      else if (pressed & HidNpadButton_Left)  swipe_begin(3); /* left  */
+    } else {
+      if      (pressed & (HidNpadButton_B | HidNpadButton_Up))    swipe_begin(0); /* up    */
+      else if (pressed & (HidNpadButton_Y | HidNpadButton_Right)) swipe_begin(1); /* right */
+      else if (pressed & (HidNpadButton_A | HidNpadButton_Down))  swipe_begin(2); /* down  */
+      else if (pressed & (HidNpadButton_X | HidNpadButton_Left))  swipe_begin(3); /* left  */
+    }
   }
 
   NxpEvent ev[UI_MAX_POINTERS * 2];
@@ -530,8 +552,9 @@ void android_native_feed_hid(inject_fn inject, void *env, void *thiz){
 
   if (move_pending) emit(inject, env, thiz, AMOTION_ACTION_MOVE);
 
-  /* ---- right-stick click -> Android Back ---- */
-  if (pressed & HidNpadButton_StickR) {
+  /* ---- right-stick click / menu B -> Android Back ---- */
+  if ((pressed & HidNpadButton_StickR) ||
+      (menu_mode && (pressed & HidNpadButton_B))) {
     inject(env, thiz, unity_keyevent(AKEY_ACTION_DOWN, AKEYCODE_BACK), 0);
     inject(env, thiz, unity_keyevent(AKEY_ACTION_UP,   AKEYCODE_BACK), 0);
   }

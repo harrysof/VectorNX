@@ -15,6 +15,9 @@
 
 #include "nx_pointer.h"
 
+/* main.c: 1 while the Level scene's controller is active. */
+extern int vec_gameplay_mode(void);
+
 /* ------------------------------------------------------------------ config */
 
 static NxpConfig s_cfg;
@@ -40,9 +43,15 @@ static float s_touch_x[16], s_touch_y[16];
 
 /* cursor */
 static float s_cx, s_cy;
-static int   s_visible   = -1;      /* -1 = not yet decided */
-static int   s_was_docked = -1;
+static int   s_visible   = 0;       /* hidden until the stick/mouse/gyro moves */
+static u64   s_active_tick = 0;     /* last pointer activity, for the idle hide */
 static int   s_tap_prev  = 0;       /* A or mouse-left held last frame */
+
+/* The cursor overlay is a controller aid, not a permanent HUD: the left stick
+ * (or a mouse/gyro) brings it up, the face buttons/D-pad put it away, and it
+ * hides itself after this much pointer inactivity. */
+#define CURSOR_IDLE_NS  5000000000ULL   /* 5 seconds */
+#define STICK_ACTIVE    1500            /* raw stick deadzone for "is moving" */
 
 /* tunables, adjusted live */
 /* Cursor travel multiplier while a tap is held (see the drag-boost comment further down).
@@ -360,6 +369,12 @@ static void clamp_cursor(void) {
   if (s_cy > s_cfg.screen_h - 1) s_cy = (float)(s_cfg.screen_h - 1);
 }
 
+/* Any real pointing input shows the cursor and restarts the idle timer. */
+static void cursor_activity(void) {
+  s_visible = 1;
+  s_active_tick = armGetSystemTick();
+}
+
 static void push(int id, float x, float y, int phase) {
   if (s_nev >= (int)(sizeof s_ev / sizeof s_ev[0])) return;
   NxpEvent *e = &s_ev[s_nev++];
@@ -560,6 +575,7 @@ static void do_gyro(void) {
     s_cx += dx;
     s_cy += dy;
     clamp_cursor();
+    cursor_activity();
   }
 }
 
@@ -644,7 +660,7 @@ static int do_mouse(void) {
     s_cx += (float)dx * s_mouse_sens;
     s_cy += (float)dy * s_mouse_sens;
     clamp_cursor();
-    if (s_visible <= 0) s_visible = 1;     /* moving the mouse brings it up */
+    cursor_activity();                     /* moving the mouse brings it up */
   }
 
   return (buttons & HidMouseButton_Left) ? 1 : 0;
@@ -657,25 +673,21 @@ void nxp_update(void) {
   padUpdate(&s_pad);
 
   const int docked = is_docked();
-  /* The cursor is a controller gesture source, not just a docked fallback:
-   * left stick moves it, A/ZL/ZR tap, and holding A while moving drags/swipes.
-   * Show it in handheld too so controller-only play works alongside touch.
-   * '+' still toggles it off if the player prefers the touchscreen alone. */
-  if (s_visible < 0) s_visible = 1;
-  if (docked != s_was_docked) {
-    /* docked has no touchscreen, so make sure there is always a way to point */
-    if (docked) s_visible = 1;
-    s_was_docked = docked;
-  }
 
   const u64 held    = padGetButtons(&s_pad);
   const u64 pressed = padGetButtonsDown(&s_pad);
 
-  /* '+' toggles the cursor; '-' toggles gyro pointing. */
-  if (pressed & HidNpadButton_Plus) {
-    s_visible = (s_visible > 0) ? 0 : 1;
-    logf_("nxp: cursor %s\n", s_visible ? "ON" : "OFF");
-  }
+  /* Face buttons and D-pad are swipe/gesture controls: reaching for them
+   * dismisses the cursor so it does not sit over the game. StickL+D-pad is the
+   * sensitivity combo, so leave the cursor up while that is held. */
+  const u64 hide_buttons = HidNpadButton_A | HidNpadButton_B |
+                           HidNpadButton_X | HidNpadButton_Y |
+                           HidNpadButton_Up | HidNpadButton_Down |
+                           HidNpadButton_Left | HidNpadButton_Right;
+  if ((pressed & hide_buttons) && !(held & HidNpadButton_StickL))
+    s_visible = 0;
+
+  /* '-' toggles gyro pointing. */
   if (pressed & HidNpadButton_Minus) {
     if (s_mouse_connected) {
       logf_("nxp: gyro stays OFF while a mouse is connected\n");
@@ -684,7 +696,6 @@ void nxp_update(void) {
     } else {
       s_gyro_on = !s_gyro_on;
       logf_("nxp: gyro %s\n", s_gyro_on ? "ON" : "OFF");
-      if (s_gyro_on && s_visible <= 0) s_visible = 1;   /* pointing needs a cursor */
     }
   }
 
@@ -694,7 +705,7 @@ void nxp_update(void) {
   if (pressed & (HidNpadButton_L | HidNpadButton_R)) {
     s_cx = s_cfg.screen_w * 0.5f;
     s_cy = s_cfg.screen_h * 0.5f;
-    if (s_visible <= 0) s_visible = 1;    /* show it so you can see where it went */
+    cursor_activity();                    /* show it so you can see where it went */
     logf_("nxp: cursor recentered\n");
   }
 
@@ -711,37 +722,46 @@ void nxp_update(void) {
   const int mouse_tap = do_mouse();
   do_gyro();                               /* no-op if off, or if a mouse is in */
 
-  if (s_visible > 0) {
-    HidAnalogStickState ls = padGetStickPos(&s_pad, 0);
-    if (ls.x || ls.y) {
-      /* DRAG BOOST. While a tap is held the cursor is dragging, not pointing, so it needs to
-       * cover ground: games recognise a swipe/flick by how far the contact travels per frame,
-       * and the pointing speed (14 px/frame ~ 840 px/s) is too slow to clear that bar on a
-       * 1920-wide screen -- the drag reads as a slow press instead of a swipe. Boosting only
-       * while held keeps pointing precise for aiming and part placement.
-       *
-       * This affects the VIRTUAL CURSOR only. The physical touchscreen is fed straight through
-       * in do_touch() at true panel coordinates and is deliberately untouched -- a finger
-       * already swipes exactly as it does on a phone. */
-      const float sp = s_stick_speed * (s_tap_prev ? NXP_DRAG_BOOST : 1.0f);
-      s_cx += (ls.x / 32767.0f) * sp;
-      s_cy -= (ls.y / 32767.0f) * sp;   /* stick +y is up */
-      clamp_cursor();
-    }
-
-    /* ZR and ZL confirm/tap (one-handed play), as does the mouse's left button.
-     * A/B/X/Y are reserved for the loader's synthesized swipe gestures. */
-    const int tap = ((held & (HidNpadButton_ZR | HidNpadButton_ZL)) ? 1 : 0)
-                    | mouse_tap;
-    int phase = 0;
-    if      ( tap && !s_tap_prev) phase = NXP_DOWN;
-    else if ( tap &&  s_tap_prev) phase = NXP_MOVE;
-    else if (!tap &&  s_tap_prev) phase = NXP_UP;
-    s_tap_prev = tap;
-    if (phase) push(s_cfg.cursor_id, s_cx, s_cy, phase);
-  } else {
-    s_tap_prev = 0;
+  /* Left stick: the first real deflection brings the cursor up; leaving it
+   * alone for 5 s hides it again (see the idle check below). */
+  HidAnalogStickState ls = padGetStickPos(&s_pad, 0);
+  if (ls.x > STICK_ACTIVE || ls.x < -STICK_ACTIVE ||
+      ls.y > STICK_ACTIVE || ls.y < -STICK_ACTIVE) {
+    cursor_activity();
+    /* DRAG BOOST. While a tap is held the cursor is dragging, not pointing, so it needs to
+     * cover ground: games recognise a swipe/flick by how far the contact travels per frame,
+     * and the pointing speed (14 px/frame ~ 840 px/s) is too slow to clear that bar on a
+     * 1920-wide screen -- the drag reads as a slow press instead of a swipe. Boosting only
+     * while held keeps pointing precise for aiming and part placement.
+     *
+     * This affects the VIRTUAL CURSOR only. The physical touchscreen is fed straight through
+     * in do_touch() at true panel coordinates and is deliberately untouched -- a finger
+     * already swipes exactly as it does on a phone. */
+    const float sp = s_stick_speed * (s_tap_prev ? NXP_DRAG_BOOST : 1.0f);
+    s_cx += (ls.x / 32767.0f) * sp;
+    s_cy -= (ls.y / 32767.0f) * sp;   /* stick +y is up */
+    clamp_cursor();
   }
+
+  /* ZR and ZL confirm/tap (one-handed play), as does the mouse's left button.
+   * In the menu, A is the natural confirm button and the current profile
+   * reserves the face buttons for swipes only during gameplay. Taps still land
+   * at the last cursor position while the overlay is hidden. */
+  const int menu_mode = !vec_gameplay_mode();
+  const int tap = ((held & (HidNpadButton_ZR | HidNpadButton_ZL)) ? 1 : 0)
+                  | (menu_mode && (held & HidNpadButton_A) ? 1 : 0)
+                  | mouse_tap;
+  int phase = 0;
+  if      ( tap && !s_tap_prev) phase = NXP_DOWN;
+  else if ( tap &&  s_tap_prev) phase = NXP_MOVE;
+  else if (!tap &&  s_tap_prev) phase = NXP_UP;
+  s_tap_prev = tap;
+  if (phase) push(s_cfg.cursor_id, s_cx, s_cy, phase);
+
+  /* Hide the overlay after 5 s without stick/mouse/gyro/recenter activity. */
+  if (s_visible > 0 &&
+      armTicksToNs(armGetSystemTick() - s_active_tick) >= CURSOR_IDLE_NS)
+    s_visible = 0;
 
   settings_tick();          /* commits a queued save 3s after the last change */
 }

@@ -23,9 +23,13 @@ TARGET      := vector_nx
 APP_TITLE   := Vector
 APP_AUTHOR  := VectorNX
 APP_VERSION := 1.5.0
-APP_ICON    := $(TOPDIR)/icon.png
+BUILD       := build
+# hbmenu reads NRO icons through libjpeg-turbo and requires exactly 256x256.
+# elf2nro embeds the file byte-for-byte, so a raw PNG (or a larger image) shows
+# up as the default "invalid icon". Convert the artwork at build time instead.
+ICON_SRC    := $(TOPDIR)/icon.png
+APP_ICON    := $(TOPDIR)/$(BUILD)/icon.jpg
 export APP_TITLE APP_AUTHOR APP_VERSION APP_ICON
-BUILD    := build
 SOURCES  := source
 INCLUDES := source
 
@@ -63,10 +67,12 @@ export INCLUDE := $(foreach dir,$(INCLUDES),-I$(CURDIR)/$(dir)) \
 export LIBPATHS := $(foreach dir,$(LIBDIRS),-L$(dir)/lib)
 
 .PHONY: all clean
-all: $(BUILD)
+all: $(BUILD) $(APP_ICON)
 	@$(MAKE) --no-print-directory -C $(BUILD) -f $(CURDIR)/Makefile
 $(BUILD):
 	@mkdir -p $@
+$(APP_ICON): $(ICON_SRC) $(TOPDIR)/tools/prepare_icon.py | $(BUILD)
+	@python "$(TOPDIR)/tools/prepare_icon.py" "$<" "$@"
 clean:
 	@rm -fr $(BUILD) $(TARGET).nro $(TARGET).nacp $(TARGET).elf
 else

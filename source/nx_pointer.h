@@ -9,13 +9,13 @@
  * Controls
  * --------
  *   Touchscreen  handheld only, always live
- *   '+'          toggle the cursor on / off   (handheld and docked)
  *   '-'          toggle GYRO pointing on / off
- *   Left stick   move the cursor
+ *   Left stick   move the cursor (the overlay appears on movement and hides
+ *                automatically after 5 seconds of no pointer activity)
  *   L / R        recenter the cursor to the middle of the screen (aids gyro)
  *   ZR / ZL      tap / confirm at the cursor (one-handed play)
  *   A / B / X / Y and D-pad
- *                reserved by the loader for synthesized swipe gestures
+ *                hide the cursor, then synthesize swipe gestures (loader)
  *   Left-stick click + D-pad U/D
  *                decrease / increase sensitivity -- applies to whichever device
  *                is ACTUALLY driving the cursor: mouse if one is plugged in,

@@ -419,6 +419,116 @@ static void vec_force_graphics_settings(void) {
 static void vec_force_graphics_settings(void) { }
 #endif
 
+/* ---------------------------------------------------------------- game mode */
+/* Vector's build settings contain exactly three scenes:
+ *   Assets/Scenes/Preloader.unity
+ *   Assets/Scenes/UI.unity
+ *   Assets/Scenes/Level.unity
+ * The UI scene is the persistent menu/HUD; the Level scene is loaded for
+ * gameplay and owns LevelSceneController. Finding that active object is a
+ * stable gameplay marker that does not depend on screen contents.
+ *
+ * SceneManager.GetActiveScene() is not available in this stripped build (the
+ * game never calls it), so use GameObject.Find. If Find was stripped too, the
+ * probe logs that and leaves the existing gameplay gestures in place. */
+typedef void *(*vec_find_object_fn)(void *name);
+
+/* The game assembly is Root.dll (ScriptingAssemblies.json), and
+ * LevelSceneController is in the global namespace. Resolve its System.Type so
+ * the probe does not depend on the GameObject's name surviving a rename.
+ * These are the standard libil2cpp C exports. */
+static void *vec_level_controller_type(void) {
+  static int tried;
+  static void *type;
+  if (tried) return type;
+  tried = 1;
+
+  void *(*domain_get)(void) =
+      (void *(*)(void))so_try_find_addr_rx(&il2cpp_mod, "il2cpp_domain_get");
+  void *(*assembly_open)(void *, const char *) =
+      (void *(*)(void *, const char *))so_try_find_addr_rx(
+          &il2cpp_mod, "il2cpp_domain_assembly_open");
+  void *(*assembly_image)(void *) =
+      (void *(*)(void *))so_try_find_addr_rx(&il2cpp_mod, "il2cpp_assembly_get_image");
+  void *(*class_from_name)(void *, const char *, const char *) =
+      (void *(*)(void *, const char *, const char *))so_try_find_addr_rx(
+          &il2cpp_mod, "il2cpp_class_from_name");
+  void *(*class_get_type)(void *) =
+      (void *(*)(void *))so_try_find_addr_rx(&il2cpp_mod, "il2cpp_class_get_type");
+  void *(*type_get_object)(void *) =
+      (void *(*)(void *))so_try_find_addr_rx(&il2cpp_mod, "il2cpp_type_get_object");
+
+  if (!domain_get || !assembly_open || !assembly_image ||
+      !class_from_name || !class_get_type || !type_get_object) {
+    debugPrintf("[mode] il2cpp type API unavailable\n");
+    return NULL;
+  }
+
+  void *domain = domain_get();
+  static const char *assemblies[] = { "Root", "Root.dll" };
+  for (int i = 0; i < 2 && !type; i++) {
+    void *assembly = assembly_open(domain, assemblies[i]);
+    if (!assembly) continue;
+    void *image = assembly_image(assembly);
+    if (!image) continue;
+    void *klass = class_from_name(image, "", "LevelSceneController");
+    if (!klass) klass = class_from_name(image, "UI", "LevelSceneController");
+    if (klass) type = type_get_object(class_get_type(klass));
+  }
+  debugPrintf("[mode] LevelSceneController type=%p\n", type);
+  return type;
+}
+
+static volatile int g_gameplay_mode = 1;   /* default: existing gestures */
+static void vec_probe_game_mode(void) {
+  static vec_find_object_fn find;
+  static void *(*find_type)(void *);
+  static int (*scene_count)(void);
+  static void *level_name, *track_name, *level_type;
+  static int resolved, last = -1, stable;
+  if (!resolved) {
+    resolved = 1;
+    vec_resolve_icall_fn resolve =
+        (vec_resolve_icall_fn)so_try_find_addr_rx(&il2cpp_mod, "il2cpp_resolve_icall");
+    if (resolve) {
+      find = (vec_find_object_fn)resolve(
+          "UnityEngine.GameObject::Find(System.String)");
+      find_type = (void *(*)(void *))resolve(
+          "UnityEngine.Object::FindObjectOfType(System.Type)");
+      scene_count = (int (*)(void))resolve(
+          "UnityEngine.SceneManagement.SceneManager::GetSceneCount()");
+      if (!scene_count)
+        scene_count = (int (*)(void))resolve(
+            "UnityEngine.SceneManagement.SceneManager::get_sceneCount()");
+    }
+    typedef void *(*vec_string_new_fn)(const char *);
+    vec_string_new_fn string_new =
+        (vec_string_new_fn)so_try_find_addr_rx(&il2cpp_mod, "il2cpp_string_new");
+    if (string_new) level_name = string_new("LevelSceneController");
+    if (string_new) track_name = string_new("Track");
+    level_type = vec_level_controller_type();
+    debugPrintf("[mode] probe: typeFind=%p type=%p nameFind=%p sceneCount=%p\n",
+                (void *)find_type, level_type, (void *)find, (void *)scene_count);
+  }
+  int gameplay = -1;
+  if (find_type && level_type) {
+    gameplay = (find_type(level_type) != NULL);
+  } else if (find && level_name) {
+    gameplay = (find(level_name) != NULL);
+    if (!gameplay && track_name) gameplay = (find(track_name) != NULL);
+  }
+  if (gameplay < 0) return;
+  if (gameplay != last) { last = gameplay; stable = 0; return; }
+  if (++stable < 2) return;
+  if (gameplay != g_gameplay_mode) {
+    g_gameplay_mode = gameplay;
+    debugPrintf("[mode] %s (sceneCount=%d)\n",
+                gameplay ? "gameplay" : "menu",
+                scene_count ? scene_count() : -1);
+  }
+}
+int vec_gameplay_mode(void) { return g_gameplay_mode; }
+
 int main(int argc, char *argv[]) {
   (void)argc; (void)argv;
   socketInitializeDefault();
@@ -717,6 +827,7 @@ int main(int argc, char *argv[]) {
     uint8_t _rendered = Unity_nativeRender(fake_env, fake_unityplayer_thiz);
     perf_frame_end(frame);
     if (!_rendered) break;
+    if (frame >= 3 && (frame % 15) == 0) vec_probe_game_mode();
 
     if (g_debug_log) {
       const uint64_t _ns = armTicksToNs(armGetSystemTick() - _dbg_t0);

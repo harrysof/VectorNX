@@ -72,10 +72,19 @@ Open hbmenu, hold **R** over any game, and choose `vector_nx`.
 | X / D-pad Left | Swipe left |
 | ZL / ZR | Tap / confirm |
 | Right-stick click | Back |
-| Left stick | Move cursor |
-| `+` | Show / hide cursor |
+| Left stick | Move cursor (appears on movement, hides after 5 s idle) |
 | `-` | Gyro pointing |
 | Left-stick click + D-pad Up/Down | Pointer sensitivity |
+
+Menu and gameplay use different swipe anchors automatically: in the menu the
+D-pad gestures start from the fixed screen centre, while in gameplay they follow
+the cursor. The loader detects the `Level` scene (`LevelSceneController`) and
+switches profiles without a manual toggle. In the menu, **A** is tap/confirm and
+**B** is Back; in gameplay the face buttons keep the swipe mapping above.
+
+The on-screen cursor only appears while the left stick (or a mouse/gyro) is in
+use. Touching A/B/X/Y or the D-pad hides it, and it also fades out after 5 seconds
+without stick movement, so gesture play stays unobstructed.
 
 ---
 
@@ -150,7 +159,7 @@ export DEVKITPRO=/opt/devkitpro
 make
 ```
 
-The result is `vector_nx.nro`. The build embeds `icon.png` (256x256) from the repository root, so make sure you have the right to redistribute whatever artwork you use.
+The result is `vector_nx.nro`. The build converts `icon.png` from the repository root into the required 256x256 JPEG NRO icon (this needs Pillow: `python -m pip install Pillow`), so make sure you have the right to redistribute whatever artwork you use.
 
 ---
 
