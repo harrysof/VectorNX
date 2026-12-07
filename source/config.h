@@ -43,7 +43,7 @@
 #define CS_ANDROID_ID    "9f6a13c8d4e75b20"
 
 #define CONFIG_NAME "config.txt"
-#define VECTOR_VERSION "0.6.2-pack"
+#define VECTOR_VERSION "0.7.0-pack"
 #define LOG_NAME    "sdmc:/switch/vector/debug.log"
 
 /* Game data root == the .nro's own folder (SoLoader SD convention):

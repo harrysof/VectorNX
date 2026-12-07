@@ -135,7 +135,7 @@ To back up or move your progress, copy both files. Exit the game with HOME and w
 
 ## Troubleshooting
 
-- **Black screen:** set `log=1` in `config.txt`, relaunch, and open `sdmc:/switch/vector/debug.log`. The first line should say `vector_nx 0.6.2-pack`.
+- **Black screen:** set `log=1` in `config.txt`, relaunch, and open `sdmc:/switch/vector/debug.log`. The first line should say `vector_nx 0.7.0-pack`.
 - **No sound:** check the `[fmod]` lines in `debug.log` to see which stage failed.
 - **Slow first level load:** this is the SD card. Make sure you are using the asset pack (the boot log should say `[pack] mounted`). A faster card also helps.
 - **Hash warning when staging:** usually harmless if your APK has the same arm64 libraries and Unity data. The development copy was a patched single APK of 156,088,008 bytes (SHA-256 `72EB91A77604D53BF896458B1D8EC6927EC1A8ED929DA4DB964C5004A243FFAD`). A different patch tool will give a different hash.
